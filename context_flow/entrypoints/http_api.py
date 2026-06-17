@@ -1,0 +1,176 @@
+"""HTTP server exposing the graph API.
+
+Stdlib-only, localhost-bound by default (serves conversation content). Routing is the
+pure :func:`dispatch` function for testability; the handler just does I/O.
+
+Endpoints
+---------
+GET  /health                          → {"status": "ok"}
+GET  /sessions                        → on-disk sessions + indexed status
+GET  /sessions/<id>/graph[?include=]  → {nodes, edges} for one session
+GET  /graph[?include=]                → {nodes, edges} across all sessions
+GET  /nodes/<node_id>/source          → original conversation content (click-through)
+POST /sessions/<id>/index             → index one old session
+POST /index   {"all": true} | {"session_id": …}
+
+`include` selects which turns to return: `conversation` (default — real dialogue only),
+`all` (everything), or `commands` (only slash-command/system turns).
+
+Run: python -m context_flow.entrypoints.http_api [--host H] [--port N]
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from ..adapters import presenters
+from ..infrastructure.config import from_env
+from ..infrastructure.container import Container
+
+_GRAPH_RE = re.compile(r"^/sessions/([^/]+)/graph$")
+_INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
+_SOURCE_RE = re.compile(r"^/nodes/([^/]+)/source$")
+
+# include= → which node origins to return
+_INCLUDE = {
+    "conversation": ("user",),  # default: real dialogue only
+    "all": None,  # everything
+    "commands": ("command",),  # only slash-command / system turns
+}
+
+
+def _origins(query: dict[str, list[str]] | None) -> tuple[str, ...] | None:
+    include = (query or {}).get("include", ["conversation"])[0]
+    return _INCLUDE.get(include, ("user",))
+
+
+def dispatch(
+    container: Container,
+    method: str,
+    path: str,
+    query: dict[str, list[str]] | None = None,
+    body: dict | None = None,
+) -> tuple[int, dict]:
+    if method == "GET" and path == "/health":
+        return 200, {"status": "ok"}
+
+    if method == "GET" and path == "/sessions":
+        sessions = container.list_sessions.execute()
+        return 200, {"sessions": [presenters.session_to_dict(s) for s in sessions]}
+
+    if method == "GET" and path == "/graph":
+        nodes, edges = container.get_full_graph.execute(_origins(query))
+        return 200, presenters.graph_to_dict(nodes, edges)
+
+    m = _GRAPH_RE.match(path)
+    if method == "GET" and m:
+        nodes, edges = container.get_session_graph.execute(m.group(1), _origins(query))
+        return 200, presenters.graph_to_dict(nodes, edges)
+
+    m = _SOURCE_RE.match(path)
+    if method == "GET" and m:
+        source = container.get_node_source.execute(m.group(1))
+        if source is None:
+            return 404, {"error": f"no source for node {m.group(1)!r}"}
+        return 200, presenters.source_to_dict(source)
+
+    m = _INDEX_RE.match(path)
+    if method == "POST" and m:
+        return _index_one(container, m.group(1))
+
+    if method == "POST" and path == "/index":
+        body = body or {}
+        if body.get("session_id"):
+            return _index_one(container, body["session_id"])
+        if body.get("all"):
+            results = container.index_all.execute()
+            return 200, {"all": True, "new_pairs": sum(w for _, w in results)}
+        return 400, {"error": 'POST /index requires {"all": true} or {"session_id": "..."}'}
+
+    return 404, {"error": "not found", "method": method, "path": path}
+
+
+def _index_one(container: Container, session_id: str) -> tuple[int, dict]:
+    written = container.index_session.execute(session_id)
+    if written < 0:
+        return 404, {"error": f"no transcript found for session {session_id!r}"}
+    return 200, {"session_id": session_id, "indexed": True, "new_pairs": written}
+
+
+def _make_handler(container: Container) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "context-flow/0.1"
+
+        def _respond(self, method: str) -> None:
+            parsed = urlparse(self.path)
+            query = parse_qs(parsed.query)
+            body = None
+            if method == "POST":
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                if raw:
+                    try:
+                        body = json.loads(raw)
+                    except json.JSONDecodeError:
+                        self._write(400, {"error": "invalid JSON body"})
+                        return
+            try:
+                status, payload = dispatch(container, method, parsed.path, query, body)
+            except Exception as exc:
+                status, payload = 500, {"error": str(exc)}
+            self._write(status, payload)
+
+        def _write(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            self._respond("GET")
+
+        def do_POST(self) -> None:
+            self._respond("POST")
+
+        def log_message(self, fmt: str, *args) -> None:
+            sys.stderr.write(f"{self.address_string()} - {fmt % args}\n")
+
+    return Handler
+
+
+def serve(
+    container: Container | None = None, host: str | None = None, port: int | None = None
+) -> None:
+    settings = from_env()
+    container = container or Container(settings)
+    host = host or settings.host
+    port = port or settings.port
+    httpd = ThreadingHTTPServer((host, port), _make_handler(container))
+    print(f"context-flow server listening on http://{host}:{port}")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nshutting down")
+        httpd.shutdown()
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    settings = from_env()
+    parser = argparse.ArgumentParser(prog="context_flow.entrypoints.http_api")
+    parser.add_argument("--host", default=settings.host)
+    parser.add_argument("--port", type=int, default=settings.port)
+    args = parser.parse_args(argv)
+    serve(Container(settings), args.host, args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

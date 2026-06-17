@@ -1,0 +1,97 @@
+"""Command-line interface.
+
+context-flow sessions                 # on-disk sessions + indexed status
+context-flow index <session_id>       # index one old session
+context-flow index --all              # index every session on disk
+context-flow graph <session_id>       # nodes + edges for a session, as JSON
+context-flow graph --all              # the full graph across sessions
+context-flow source <node_id>         # original conversation content for a node
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from ..adapters import presenters
+from ..infrastructure.config import from_env
+from ..infrastructure.container import Container
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="context-flow")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("sessions", help="list on-disk sessions + indexed status")
+
+    p_index = sub.add_parser("index", help="index old session(s)")
+    p_index.add_argument("session_id", nargs="?")
+    p_index.add_argument("--all", action="store_true", help="index every session on disk")
+
+    p_graph = sub.add_parser("graph", help="print a session's graph (or --all) as JSON")
+    p_graph.add_argument("session_id", nargs="?")
+    p_graph.add_argument("--all", action="store_true", help="full graph across sessions")
+    p_graph.add_argument(
+        "--include",
+        choices=["conversation", "all", "commands"],
+        default="conversation",
+        help="which turns to include (default: conversation = real dialogue only)",
+    )
+
+    p_source = sub.add_parser("source", help="print a node's original conversation content")
+    p_source.add_argument("node_id")
+
+    args = parser.parse_args(argv)
+    container = Container(from_env())
+
+    if args.command == "sessions":
+        sessions = container.list_sessions.execute()
+        for s in sessions:
+            status = f"indexed ({s.nodes} nodes)" if s.indexed else "NOT indexed"
+            print(f"{s.session_id}  [{status}]  {s.cwd}")
+        return 0
+
+    if args.command == "index":
+        if args.all:
+            results = container.index_all.execute()
+            for sid, written in results:
+                if written:
+                    print(f"  {sid}: +{written}")
+            print(f"Indexed {len(results)} transcript(s); {sum(w for _, w in results)} new pair(s)")
+            return 0
+        if not args.session_id:
+            print("usage: context-flow index <session_id> | --all", file=sys.stderr)
+            return 2
+        written = container.index_session.execute(args.session_id)
+        if written < 0:
+            print(f"No transcript found for session {args.session_id!r}", file=sys.stderr)
+            return 1
+        print(f"Session {args.session_id}: {written} new pair(s)")
+        return 0
+
+    if args.command == "graph":
+        origins = {"conversation": ("user",), "all": None, "commands": ("command",)}[args.include]
+        if args.all:
+            nodes, edges = container.get_full_graph.execute(origins)
+        elif args.session_id:
+            nodes, edges = container.get_session_graph.execute(args.session_id, origins)
+        else:
+            print("usage: context-flow graph <session_id> | --all", file=sys.stderr)
+            return 2
+        print(json.dumps(presenters.graph_to_dict(nodes, edges), indent=2))
+        return 0
+
+    if args.command == "source":
+        source = container.get_node_source.execute(args.node_id)
+        if source is None:
+            print(f"No source for node {args.node_id!r}", file=sys.stderr)
+            return 1
+        print(json.dumps(presenters.source_to_dict(source), indent=2))
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

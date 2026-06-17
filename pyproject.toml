@@ -1,0 +1,44 @@
+[project]
+name = "context-flow"
+version = "0.1.0"
+description = "Capture Claude Code conversations as a topic-labelled node/edge graph."
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=0.40",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+context-flow = "context_flow.entrypoints.cli:main"
+context-flow-server = "context_flow.entrypoints.http_api:main"
+
+[tool.setuptools.packages.find]
+include = ["context_flow*"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["context_flow", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F",      # pyflakes + pycodestyle
+    "I",           # import sorting
+    "UP",          # pyupgrade
+    "B",           # bug-prone patterns
+    "SIM",         # simplifications
+    "C4",          # comprehensions
+    "N",           # pep8 naming
+    "RUF",         # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests favour readability over a couple of lint rules.
+"tests/*" = ["E501"]

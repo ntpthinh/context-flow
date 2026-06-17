@@ -1,0 +1,132 @@
+# context-flow
+
+Watches Claude Code conversations, identifies the main topic of each question→answer pair,
+and stores the result as a **node/edge graph** that the frontend renders. Backend only —
+the frontend (canvas, layout) lives elsewhere and consumes the `Node`/`Edge` shapes we emit.
+
+## Graph model (frontend contract)
+
+Each Q→A pair produces two nodes and the edges between them:
+
+- a **`message`** node — the conversational turn; carries provenance (`refs` + `meta.messageId`)
+  so clicking it can navigate back to the original conversation;
+- a **`decision`** node — carries the extracted topic as its `label`;
+- a **`produces`** edge `message → decision`;
+- a **`next`** edge from the previous pair's message node (conversation flow).
+
+`Node`/`Edge` are emitted in the frontend's exact shape (`from`/`to`, camelCase `sessionId`/
+`createdAt`, etc.). `x`/`y` are intentionally omitted — the frontend owns layout. Full
+question/answer text is **not** in the node; it lives in an internal source store and is served
+by the click-through endpoint (`GET /nodes/<id>/source`) so the UI can jump back to the
+conversation. Edges carry `sessionId`, so sessions can be linked together in one graph.
+
+## Architecture (clean architecture)
+
+```
+entrypoints/      hook · worker · http_api · cli         (frameworks / drivers)
+        │  depends on ↓
+infrastructure/   config · container (composition root) · logging
+        │
+adapters/         topics/ · persistence/ · transcripts/ · presenters   (interface adapters)
+        │
+application/      ports (interfaces) · use_cases
+        │
+domain/           entities · mapping · timeutil           (pure, no deps)
+```
+
+**Dependency rule:** dependencies point inward only. `domain` imports nothing; `application`
+depends on `domain` and defines the **ports** (`TopicExtractor`, `GraphRepository`,
+`TranscriptRepository`); `adapters` implement those ports; `infrastructure/container.py` is the
+single place concrete adapters are wired into use cases; `entrypoints` are thin shells over the
+container.
+
+## Install
+
+```bash
+pip install -e ".[dev]"     # or: make install   (adds ruff + pytest)
+export ANTHROPIC_API_KEY=... # required for the Claude topic extractor
+python scripts/install_hook.py   # or: make hook  — registers the Stop hook on this host
+```
+
+The hook is global — it captures **every** project's conversations into one DB
+(`~/.context-flow/graph.db`). Each node keeps `sessionId` (and source provenance) for scoping.
+
+## New sessions vs. old sessions
+
+- **New sessions** (after `install_hook.py`) are captured **automatically** by the Stop hook.
+- **Old sessions** (predating setup) are indexed **on demand** via the `index` command.
+
+## CLI
+
+```bash
+context-flow sessions              # on-disk sessions + indexed status
+context-flow index <session_id>    # index one old session
+context-flow index --all           # index every session on disk
+context-flow graph <session_id>    # nodes + edges for a session, as JSON
+context-flow graph --all           # full graph across sessions
+context-flow source <node_id>      # original conversation content for a node
+```
+
+(`python -m context_flow.entrypoints.cli ...` works too. `scripts/backfill.py` = `index --all`.)
+Indexing is idempotent; set `CONTEXT_FLOW_EXTRACTOR=keyword` to index without API tokens.
+
+## HTTP server
+
+Stdlib-only, **localhost-bound by default** (serves conversation content).
+
+```bash
+make serve     # or: python -m context_flow.entrypoints.http_api --port 9000
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET`  | `/health` | liveness |
+| `GET`  | `/sessions` | on-disk sessions + indexed status |
+| `GET`  | `/sessions/<id>/graph` | `{nodes, edges}` for one session |
+| `GET`  | `/graph` | `{nodes, edges}` across all sessions |
+| `GET`  | `/nodes/<node_id>/source` | original conversation content (click-through) |
+| `POST` | `/sessions/<id>/index` | index one old session |
+| `POST` | `/index` body `{"all": true}` / `{"session_id": "..."}` | bulk / by-id index |
+
+## Run with Docker (one command)
+
+The container runs the **HTTP server** (reads host transcripts read-only, persists the graph
+in a volume). Real-time hook capture stays on the host — see below.
+
+```bash
+ANTHROPIC_API_KEY=sk-... docker compose up --build     # or: make docker
+curl localhost:8765/health
+```
+
+### What Docker does *not* do
+
+The **Stop hook** must run on the host — Claude Code invokes it in your shell, so it can't run
+in the container. Run `scripts/install_hook.py` on the host for live capture of new sessions;
+use the container (or CLI) to index old sessions and serve the graph.
+
+## Development
+
+```bash
+make lint      # ruff check
+make format    # ruff format
+make test      # pytest
+make check     # lint + tests
+```
+
+## Configuration (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CONTEXT_FLOW_HOME` | `~/.context-flow` | data directory (DB + log) |
+| `CONTEXT_FLOW_DB` | `$CONTEXT_FLOW_HOME/graph.db` | SQLite path |
+| `CONTEXT_FLOW_PROJECTS_DIR` | `~/.claude/projects` | where transcripts are read from |
+| `CONTEXT_FLOW_MODEL` | `claude-opus-4-8` | model for the Claude extractor |
+| `CONTEXT_FLOW_EXTRACTOR` | `claude` | `claude` or `keyword` (no API) |
+| `CONTEXT_FLOW_HOST` / `CONTEXT_FLOW_PORT` | `127.0.0.1` / `8765` | server bind |
+
+## Topic extractors
+
+`TopicExtractor` (an application port) is the plug point. `ClaudeTopicExtractor` uses
+`claude-opus-4-8` with structured output at `effort: "low"`; `KeywordTopicExtractor` is a no-API
+fallback for offline use and tests. Add your own by implementing the port and wiring it into
+`infrastructure/container.py`.

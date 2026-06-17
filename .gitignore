@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# context-flow data (DB + logs live outside the repo by default, but ignore any local copies)
+*.db
+*.db-wal
+*.db-shm
+*.log
+.context-flow/
+
+# OS / editor
+.DS_Store

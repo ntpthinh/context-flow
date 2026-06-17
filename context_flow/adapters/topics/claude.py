@@ -1,0 +1,65 @@
+"""Claude-backed extractor (Opus 4.8) with structured output.
+
+Extracts two things from a Q→A pair: a single keyword that best describes it, and a
+short text describing the question.
+"""
+
+from __future__ import annotations
+
+import json
+
+from ...application.ports import TopicExtractor
+from ...domain.entities import Topic
+
+_SYSTEM = (
+    "You label developer conversations. Given one question and the assistant's answer, "
+    "extract exactly two things: (1) a single keyword (one or two words) that best "
+    "describes the exchange, and (2) a short one-sentence description of what the "
+    "question is asking. Respond only with the structured object."
+)
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "keyword": {
+            "type": "string",
+            "description": "A single keyword (one or two words) best describing the pair",
+        },
+        "description": {
+            "type": "string",
+            "description": "A short one-sentence description of the question",
+        },
+    },
+    "required": ["keyword", "description"],
+    "additionalProperties": False,
+}
+
+_MAX_CHARS = 6000
+
+
+class ClaudeTopicExtractor(TopicExtractor):
+    def __init__(self, model: str) -> None:
+        import anthropic  # lazy: keyword path needs no SDK
+
+        self._client = anthropic.Anthropic()
+        self._model = model
+
+    def extract(self, question: str, answer: str) -> Topic:
+        prompt = (
+            f"<question>\n{question[:_MAX_CHARS]}\n</question>\n\n"
+            f"<answer>\n{answer[:_MAX_CHARS]}\n</answer>"
+        )
+        response = self._client.messages.create(
+            model=self._model,
+            max_tokens=1024,
+            system=_SYSTEM,
+            thinking={"type": "adaptive"},
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": _SCHEMA}},
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        data = json.loads(text)
+        return Topic(
+            keyword=data.get("keyword", "unclassified"),
+            description=data.get("description", ""),
+        )

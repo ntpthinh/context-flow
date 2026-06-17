@@ -1,0 +1,16 @@
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+tests/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.context-flow/
+diary.md
+.DS_Store

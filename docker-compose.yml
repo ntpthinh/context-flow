@@ -1,0 +1,29 @@
+# Start the context-flow HTTP server in one command:
+#
+#     ANTHROPIC_API_KEY=sk-... docker compose up --build
+#
+# Then: curl localhost:8765/health
+#
+# - Host transcripts are mounted read-only at /transcripts so the server can index
+#   and serve them.
+# - The node database persists in the named `cf-data` volume.
+# - The port is published only on 127.0.0.1 — the API serves conversation content,
+#   so it is not exposed on all interfaces by default.
+
+services:
+  context-flow:
+    build: .
+    image: context-flow:latest
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      # claude (default) needs ANTHROPIC_API_KEY; set EXTRACTOR=keyword for no-API indexing.
+      CONTEXT_FLOW_EXTRACTOR: ${CONTEXT_FLOW_EXTRACTOR:-claude}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ${HOME}/.claude/projects:/transcripts:ro
+      - cf-data:/data
+    restart: unless-stopped
+
+volumes:
+  cf-data:

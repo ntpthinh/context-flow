@@ -1,0 +1,142 @@
+"""Use cases — application orchestration. Depend only on domain + ports."""
+
+from __future__ import annotations
+
+import logging
+import time
+
+from ..domain.entities import Edge, Node, SessionSummary, Topic
+from ..domain.mapping import build_graph, message_id_of
+from .ports import GraphRepository, TopicExtractor, TranscriptRepository
+
+log = logging.getLogger("context_flow")
+
+
+class IngestTranscript:
+    """Parse a transcript and persist graph elements for each new Q→A pair."""
+
+    def __init__(
+        self,
+        transcripts: TranscriptRepository,
+        extractor: TopicExtractor,
+        graph: GraphRepository,
+    ) -> None:
+        self._transcripts = transcripts
+        self._extractor = extractor
+        self._graph = graph
+
+    def execute(self, location: str, fallback_session_id: str = "") -> int:
+        pairs = self._transcripts.parse_pairs(location)
+        now_ms = int(time.time() * 1000)
+        written = 0
+        for pair in pairs:
+            if not pair.uuid or self._graph.node_exists(pair.uuid):
+                continue
+            try:
+                topic = self._extractor.extract(pair.question, pair.answer)
+            except Exception as exc:
+                log.warning("topic extraction failed for %s: %s", pair.uuid, exc)
+                topic = Topic(keyword="unclassified", description="")
+
+            nodes, edges, source = build_graph(
+                pair,
+                topic,
+                updated_at_ms=now_ms,
+                transcript_path=location,
+                fallback_session_id=fallback_session_id,
+            )
+            self._graph.save_source(source)
+            for node in nodes:
+                self._graph.add_node(node)
+            for edge in edges:
+                self._graph.add_edge(edge)
+            written += 1
+        return written
+
+
+class IndexSession:
+    """Index one session by id (process + persist). Returns new pairs, or -1 if absent."""
+
+    def __init__(self, transcripts: TranscriptRepository, ingest: IngestTranscript) -> None:
+        self._transcripts = transcripts
+        self._ingest = ingest
+
+    def execute(self, session_id: str) -> int:
+        infos = self._transcripts.find(session_id)
+        if not infos:
+            return -1
+        return sum(self._ingest.execute(i.location, session_id) for i in infos)
+
+
+class IndexAll:
+    """Index every transcript on disk. Returns (session_id, new_pairs) per transcript."""
+
+    def __init__(self, transcripts: TranscriptRepository, ingest: IngestTranscript) -> None:
+        self._transcripts = transcripts
+        self._ingest = ingest
+
+    def execute(self) -> list[tuple[str, int]]:
+        return [
+            (info.session_id, self._ingest.execute(info.location, info.session_id))
+            for info in self._transcripts.list_available()
+        ]
+
+
+class ListSessions:
+    """List on-disk sessions annotated with indexed status."""
+
+    def __init__(self, transcripts: TranscriptRepository, graph: GraphRepository) -> None:
+        self._transcripts = transcripts
+        self._graph = graph
+
+    def execute(self) -> list[SessionSummary]:
+        counts = self._graph.counts_by_session()
+        return [
+            SessionSummary(
+                session_id=t.session_id,
+                cwd=t.cwd,
+                mtime=t.mtime,
+                indexed=t.session_id in counts,
+                nodes=counts.get(t.session_id, 0),
+            )
+            for t in self._transcripts.list_available()
+        ]
+
+
+class GetSessionGraph:
+    """Return the nodes + edges for one session (the renderer's read API).
+
+    `origins` filters which turns to include: e.g. `("user",)` for real dialogue only,
+    `None` for everything, `("command",)` for just command/system turns.
+    """
+
+    def __init__(self, graph: GraphRepository) -> None:
+        self._graph = graph
+
+    def execute(
+        self, session_id: str, origins: tuple[str, ...] | None = None
+    ) -> tuple[list[Node], list[Edge]]:
+        return (
+            self._graph.list_nodes(session_id, origins),
+            self._graph.list_edges(session_id, origins),
+        )
+
+
+class GetFullGraph:
+    """Return every node + edge across all sessions (sessions can be linked)."""
+
+    def __init__(self, graph: GraphRepository) -> None:
+        self._graph = graph
+
+    def execute(self, origins: tuple[str, ...] | None = None) -> tuple[list[Node], list[Edge]]:
+        return self._graph.all_nodes(origins), self._graph.all_edges(origins)
+
+
+class GetNodeSource:
+    """Resolve a node id back to its original conversation content (click-through)."""
+
+    def __init__(self, graph: GraphRepository) -> None:
+        self._graph = graph
+
+    def execute(self, node_id: str):  # -> ConversationSource | None
+        return self._graph.get_source(message_id_of(node_id))
