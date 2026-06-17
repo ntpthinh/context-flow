@@ -30,3 +30,10 @@ def test_sequential_parent_link():
 
 def test_tool_result_user_event_excluded():
     assert all(p.uuid != "u_tr" for p in REPO.parse_pairs(str(FIXTURE)))
+
+
+def test_tool_calls_captured_in_answer_span():
+    pairs = REPO.parse_pairs(str(FIXTURE))
+    # the `Write` tool_use between u1 and u2 is attributed to u1's pair
+    assert [t.name for t in pairs[0].tool_calls] == ["Write"]
+    assert pairs[1].tool_calls == ()

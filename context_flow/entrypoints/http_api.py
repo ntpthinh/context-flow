@@ -5,6 +5,7 @@ pure :func:`dispatch` function for testability; the handler just does I/O.
 
 Endpoints
 ---------
+GET  /  ·  /flow                      → read-only graph viewer (HTML, served from adapters/web)
 GET  /health                          → {"status": "ok"}
 GET  /sessions                        → on-disk sessions + indexed status
 GET  /model                           → {model, supported}
@@ -30,7 +31,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from ..adapters import presenters
+from ..adapters import presenters, web
 from ..infrastructure import config
 from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
@@ -157,7 +158,20 @@ def _make_handler(container: Container) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(data)
 
+        def _write_html(self, html: str) -> None:
+            data = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self) -> None:
+            # web routes serve the read-only viewer (HTML); everything else is JSON
+            html = web.html_for(urlparse(self.path).path)
+            if html is not None:
+                self._write_html(html)
+                return
             self._respond("GET")
 
         def do_POST(self) -> None:

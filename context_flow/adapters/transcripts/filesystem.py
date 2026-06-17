@@ -16,7 +16,17 @@ import json
 from pathlib import Path
 
 from ...application.ports import TranscriptRepository
-from ...domain.entities import QAPair, TranscriptInfo
+from ...domain.entities import QAPair, ToolCall, TranscriptInfo
+
+_TOOL_INPUT_MAX = 300
+
+
+def _summarize_tool_input(value: object) -> str:
+    try:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(value)
+    return text[:_TOOL_INPUT_MAX]
 
 
 def _blocks(message: dict) -> list:
@@ -80,6 +90,7 @@ class FilesystemTranscriptRepository(TranscriptRepository):
                 continue
 
             answer_parts: list[str] = []
+            tool_calls: list[ToolCall] = []
             model = ""
             j = i + 1
             while j < n and not _is_real_user_prompt(events[j]):
@@ -89,6 +100,14 @@ class FilesystemTranscriptRepository(TranscriptRepository):
                     if text:
                         answer_parts.append(text)
                     model = ev.get("message", {}).get("model", model) or model
+                    for block in _blocks(ev.get("message", {})):
+                        if block.get("type") == "tool_use":
+                            tool_calls.append(
+                                ToolCall(
+                                    name=block.get("name", "tool"),
+                                    input_summary=_summarize_tool_input(block.get("input")),
+                                )
+                            )
                 j += 1
 
             pairs.append(
@@ -101,6 +120,7 @@ class FilesystemTranscriptRepository(TranscriptRepository):
                     timestamp=event.get("timestamp", ""),
                     model=model,
                     parent_uuid=prev_uuid,
+                    tool_calls=tuple(tool_calls),
                 )
             )
             prev_uuid = event.get("uuid", "")

@@ -1,18 +1,31 @@
 # context-flow
 
 Watches Claude Code conversations, identifies the main topic of each question→answer pair,
-and stores the result as a **node/edge graph** that the frontend renders. Backend only —
-the frontend (canvas, layout) lives elsewhere and consumes the `Node`/`Edge` shapes we emit.
+and stores the result as a **node/edge graph**. The backend emits the `Node`/`Edge` shapes and
+also ships a **read-only graph viewer** served from `GET /` (and `/flow`) — a single-page UI
+(in `adapters/web/`) that consumes the same JSON API. Layout is still client-side; the server
+never stores `x`/`y`.
 
 ## Graph model (frontend contract)
 
-Each Q→A pair produces two nodes and the edges between them:
+Each Q→A pair produces, at minimum, two nodes plus edges:
 
 - a **`message`** node — the conversational turn; carries provenance (`refs` + `meta.messageId`)
   so clicking it can navigate back to the original conversation;
 - a **`decision`** node — carries the extracted topic as its `label`;
 - a **`produces`** edge `message → decision`;
 - a **`next`** edge from the previous pair's message node (conversation flow).
+
+Enrichments emitted alongside the pair (all idempotent, ids derived deterministically):
+
+- **`tool`** nodes — one per tool call made while answering (`Bash`, `Read`, …), hung off the
+  message via a `produces` edge. The viewer keeps them hidden until you click the message node.
+- seed **KB** nodes (**`schema`** / **`service`** / **`api`**) — recognised from backticked
+  tokens in the turn, linked by a `references` edge and left in `state="seed"` for a later
+  grounding pass.
+
+Non-dialogue turns (slash-commands, `[Request interrupted …]`, `Caveat:`, `API Error`) are tagged
+`origin="command"` and filtered from the default `conversation` view.
 
 `Node`/`Edge` are emitted in the frontend's exact shape (`from`/`to`, camelCase `sessionId`/
 `createdAt`, etc.). `x`/`y` are intentionally omitted — the frontend owns layout. Full

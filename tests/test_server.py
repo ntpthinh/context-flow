@@ -11,7 +11,9 @@ def test_graph_flow(container):
 
     status, payload = http_api.dispatch(container, "GET", "/sessions/sess-1/graph")
     assert status == 200
-    assert len(payload["nodes"]) == 4
+    # 2 message + 2 decision + 1 tool node (the `Write` call in u1's answer span)
+    assert len(payload["nodes"]) == 5
+    assert any(n["type"] == "tool" and n["label"] == "Write" for n in payload["nodes"])
     assert any(e["type"] == "next" for e in payload["edges"])
     assert all("from" in e and "to" in e for e in payload["edges"])
     assert all(n["origin"] == "user" for n in payload["nodes"])
@@ -22,7 +24,7 @@ def test_graph_flow(container):
     assert "SQLite" in payload["question"]
 
     status, payload = http_api.dispatch(container, "GET", "/graph")
-    assert status == 200 and len(payload["nodes"]) == 4
+    assert status == 200 and len(payload["nodes"]) == 5
 
 
 def test_include_filter(container):

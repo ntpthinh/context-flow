@@ -4,19 +4,32 @@ Per pair we emit:
   - a ``message`` node (the conversational turn; carries provenance to navigate back),
   - a ``decision`` node (carries the extracted topic), and
   - a ``produces`` edge message→decision,
-  - plus a ``next`` edge from the previous pair's message node (conversation flow).
+  - plus a ``next`` edge from the previous pair's message node (conversation flow),
+  - a ``tool`` node per tool call made while answering (``produces`` edge, hidden in the
+    UI until the message node is clicked), and
+  - a seed KB node (``schema``/``service``/``api``) per recognised backticked token
+    (``references`` edge), left in ``seed`` state for a later grounding pass.
 
-Node/edge ids are derived deterministically from the prompt uuid so the whole mapping
-is idempotent: re-running yields identical ids, and storage de-dupes on them.
+Node/edge ids are derived deterministically (prompt uuid for the turn; content-addressed
+per session for KB seeds) so the whole mapping is idempotent: re-running yields identical
+ids and storage de-dupes on them.
 """
 
 from __future__ import annotations
 
+import hashlib
+
 from .classification import classify_origin
 from .entities import ConversationSource, Edge, MessageRef, Node, QAPair, Topic
+from .heuristics import extract_seed_entities
 from .timeutil import iso_to_ms
 
 PREVIEW_LEN = 80
+
+
+def _seed_node_id(session_id: str, label: str) -> str:
+    digest = hashlib.sha1(label.strip().lower().encode("utf-8")).hexdigest()[:12]
+    return f"{session_id}:kb:{digest}"
 
 
 def decision_node_id(message_id: str) -> str:
@@ -76,6 +89,7 @@ def build_graph(
         origin=origin,
     )
 
+    nodes = [message_node, decision_node]
     edges = [
         Edge(
             id=f"{mid}->{did}:produces",
@@ -98,6 +112,62 @@ def build_graph(
             )
         )
 
+    # tool calls → hidden `tool` nodes hung off the message (deterministic per pair).
+    for i, call in enumerate(pair.tool_calls):
+        tid = f"{mid}:tool:{i}"
+        nodes.append(
+            Node(
+                id=tid,
+                type="tool",
+                label=call.name or "tool",
+                state="linked",
+                refs=[ref],
+                meta={"type": "tool", "name": call.name, "input": call.input_summary},
+                session_id=session_id,
+                created_at=created,
+                updated_at=updated_at_ms,
+                origin=origin,
+            )
+        )
+        edges.append(
+            Edge(
+                id=f"{mid}->{tid}:produces",
+                from_id=mid,
+                to_id=tid,
+                type="produces",
+                session_id=session_id,
+                created_at=created,
+            )
+        )
+
+    # backticked KB references → seed nodes (content-addressed, shared within a session).
+    for label, node_type in extract_seed_entities(pair.question, pair.answer):
+        kid = _seed_node_id(session_id, label)
+        nodes.append(
+            Node(
+                id=kid,
+                type=node_type,
+                label=label,
+                state="seed",
+                refs=[MessageRef(message_id=mid, session_id=session_id, reason="mentioned")],
+                meta={"type": node_type, "label": label},
+                session_id=session_id,
+                created_at=created,
+                updated_at=updated_at_ms,
+                origin=origin,
+            )
+        )
+        edges.append(
+            Edge(
+                id=f"{mid}->{kid}:references",
+                from_id=mid,
+                to_id=kid,
+                type="references",
+                session_id=session_id,
+                created_at=created,
+            )
+        )
+
     source = ConversationSource(
         message_id=mid,
         session_id=session_id,
@@ -110,4 +180,4 @@ def build_graph(
         model=pair.model,
         created_at=created,
     )
-    return [message_node, decision_node], edges, source
+    return nodes, edges, source

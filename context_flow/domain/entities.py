@@ -27,6 +27,7 @@ NodeType = Literal[
     "message",
     "branch",
     "adr",  # conversation structure
+    "tool",  # a tool call made while answering (hangs off its message node)
 ]
 NodeState = Literal["seed", "fetching", "linked", "gap", "understood", "blocked"]
 EdgeType = Literal[
@@ -59,6 +60,14 @@ class Topic:
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    """A tool invocation made while answering a pair (e.g. Bash, Read, Write)."""
+
+    name: str
+    input_summary: str = ""
+
+
+@dataclass(frozen=True)
 class QAPair:
     """One question→answer pair parsed from a transcript."""
 
@@ -70,6 +79,7 @@ class QAPair:
     timestamp: str  # ISO-8601 from the user-prompt event
     model: str
     parent_uuid: str | None
+    tool_calls: tuple[ToolCall, ...] = ()  # tool calls made within the answer span
 
 
 # ── frontend graph contract ───────────────────────────────────────────────

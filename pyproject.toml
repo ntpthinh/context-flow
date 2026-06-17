@@ -18,6 +18,9 @@ context-flow-server = "context_flow.entrypoints.http_api:main"
 [tool.setuptools.packages.find]
 include = ["context_flow*"]
 
+[tool.setuptools.package-data]
+"context_flow.adapters.web" = ["*.html"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
