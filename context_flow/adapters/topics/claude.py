@@ -40,17 +40,22 @@ _MAX_CHARS = 6000
 
 class ClaudeTopicExtractor(TopicExtractor):
     def __init__(self, model: str) -> None:
-        import anthropic  # lazy: keyword path needs no SDK
-
-        self._client = anthropic.Anthropic()
         self._model = model
+        self._client = None  # built on first use so the read-only viewer needs no key
+
+    def _get_client(self):
+        if self._client is None:
+            import anthropic  # lazy: keyword path needs no SDK
+
+            self._client = anthropic.Anthropic()  # raises if ANTHROPIC_API_KEY is unset
+        return self._client
 
     def extract(self, question: str, answer: str) -> Topic:
         prompt = (
             f"<question>\n{question[:_MAX_CHARS]}\n</question>\n\n"
             f"<answer>\n{answer[:_MAX_CHARS]}\n</answer>"
         )
-        response = self._client.messages.create(
+        response = self._get_client().messages.create(
             model=self._model,
             max_tokens=1024,
             system=_SYSTEM,

@@ -29,10 +29,12 @@ class BranchSession:
         transcripts: TranscriptRepository,
         graph: GraphRepository,
         projects_dir: Path,
+        model: str = "claude-opus-4-8",
     ) -> None:
         self._transcripts = transcripts
         self._graph = graph
         self._projects_dir = projects_dir
+        self._model = model
 
     def execute(
         self,
@@ -152,11 +154,12 @@ class BranchSession:
         return messages
 
     def _generate_ai_summary(self, messages: list[dict]) -> str:
-        """Generate AI summary using Claude CLI or API, fallback to compressed."""
-        import os
-        import shutil
-        import subprocess
+        """Summarize the branch context via the Anthropic API (requires ANTHROPIC_API_KEY).
 
+        The Claude CLI is never used. If the API is unavailable (missing key/SDK) the
+        call fails rather than silently degrading; the compressed summary remains an
+        explicit `summary_type` the caller can request instead.
+        """
         # Build conversation text
         conversation_text = []
         for i, msg in enumerate(messages):
@@ -182,50 +185,15 @@ Conversation ({len(messages)} messages):
 
 Provide a concise markdown summary."""
 
-        # Try 1: Use Claude Code CLI (no API key needed!)
-        claude_cli = shutil.which("claude")
-        if claude_cli:
-            try:
-                log.info("Using Claude Code CLI for AI summary (no API key needed)")
-                proc = subprocess.run(
-                    [claude_cli, "-p", prompt],
-                    capture_output=True,
-                    text=True,
-                    timeout=120
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    log.info(f"Claude CLI succeeded, output length: {len(proc.stdout)}")
-                    return proc.stdout.strip()
-                else:
-                    log.warning(f"Claude CLI failed with return code {proc.returncode}")
-                    log.warning(f"stdout: {proc.stdout[:200]}")
-                    log.warning(f"stderr: {proc.stderr[:200]}")
-            except subprocess.TimeoutExpired:
-                log.warning("Claude CLI timed out after 120s")
-            except Exception as e:
-                log.warning(f"Claude CLI exception: {e}")
+        import anthropic
 
-        # Try 2: Use Anthropic API (if key is available)
-        api_key = os.environ.get('ANTHROPIC_API_KEY')
-        if api_key:
-            try:
-                import anthropic
-                client = anthropic.Anthropic()
-
-                response = client.messages.create(
-                    model="claude-opus-4-8",
-                    max_tokens=4096,
-                    messages=[{"role": "user", "content": prompt}]
-                )
-                return response.content[0].text
-            except anthropic.AuthenticationError as e:
-                log.warning(f"Invalid API key: {e}")
-            except Exception as e:
-                log.error(f"API summarization failed: {e}")
-
-        # Fallback: Compressed summary
-        log.warning("Falling back to compressed summary (no AI available)")
-        return self._generate_compressed_summary(messages)
+        client = anthropic.Anthropic()  # raises if ANTHROPIC_API_KEY is not set
+        response = client.messages.create(
+            model=self._model,
+            max_tokens=4096,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
 
     def _generate_compressed_summary(self, messages: list[dict]) -> str:
         """Generate simple compressed text summary."""
