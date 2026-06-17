@@ -181,10 +181,11 @@ class BranchSession:
         return self._client
 
     def _generate_ai_summary(self, messages: list[dict]) -> str:
-        """Summarize the branch context via Claude CLI or Anthropic API.
+        """Summarize the branch context via Anthropic API, Claude CLI, or compressed fallback.
 
-        Tries Claude CLI first (no API key needed), falls back to Anthropic API if CLI
-        is unavailable. This allows branch summarization to work in more environments.
+        Priority: Anthropic API (fastest, most reliable) → Claude CLI (no key needed) →
+        Compressed summary (always works). This ensures branch summarization works in all
+        environments while preferring the best quality when available.
         """
         import shutil
         import subprocess
@@ -214,11 +215,26 @@ Conversation ({len(messages)} messages):
 
 Provide a concise markdown summary."""
 
-        # Try 1: Use Claude CLI (no API key needed)
+        # Try 1: Use Anthropic API (requires ANTHROPIC_API_KEY)
+        try:
+            log.info("Using Anthropic API for branch summary")
+            response = self._get_client().messages.create(
+                model=self._model,
+                max_tokens=4096,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            result = next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
+            if result:
+                log.info(f"Anthropic API succeeded, output length: {len(result)}")
+                return result
+        except Exception as e:
+            log.warning(f"Anthropic API unavailable: {e}")
+
+        # Try 2: Use Claude CLI (no API key needed)
         claude_cli = shutil.which("claude")
         if claude_cli:
             try:
-                log.info("Using Claude CLI for branch summary (no API key needed)")
+                log.info("Falling back to Claude CLI for branch summary")
                 proc = subprocess.run(
                     [claude_cli, "-p", prompt],
                     capture_output=True,
@@ -235,20 +251,9 @@ Provide a concise markdown summary."""
             except Exception as e:
                 log.warning(f"Claude CLI exception: {e}")
 
-        # Try 2: Use Anthropic API (requires ANTHROPIC_API_KEY)
-        try:
-            log.info("Trying Anthropic API for branch summary")
-            response = self._get_client().messages.create(
-                model=self._model,
-                max_tokens=4096,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            return next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
-        except Exception as e:
-            log.error(f"Anthropic API failed: {e}")
-            # Fall back to compressed summary if both methods fail
-            log.warning("Both Claude CLI and API failed, using compressed summary")
-            return self._generate_compressed_summary(messages)
+        # Try 3: Fall back to compressed summary (always works)
+        log.warning("Both Anthropic API and Claude CLI failed, using compressed summary")
+        return self._generate_compressed_summary(messages)
 
     def _generate_compressed_summary(self, messages: list[dict]) -> str:
         """Generate simple compressed text summary."""
