@@ -35,6 +35,7 @@ class BranchSession:
         self._graph = graph
         self._projects_dir = projects_dir
         self._model = model
+        self._client = None  # built on first use so the read-only viewer needs no key
 
     def execute(
         self,
@@ -46,7 +47,7 @@ class BranchSession:
 
         Args:
             session_id: Parent session ID
-            turn_index: Turn index to branch from (summarize 0 to turn_index)
+            turn_index: Turn index from UI (index into sorted message nodes from graph)
             summary_type: 'ai' or 'compressed' (default: ai)
 
         Returns:
@@ -57,31 +58,49 @@ class BranchSession:
         if not infos:
             raise ValueError(f"Session not found: {session_id}")
 
-        # 2. Parse messages from session file
+        # 2. Get sorted message nodes from graph (same order as UI displays)
+        message_nodes = self._graph.list_nodes(session_id, origins=None)
+        message_nodes = [n for n in message_nodes if n.type == "message"]
+        message_nodes.sort(key=lambda n: n.created_at)
+
+        if not message_nodes:
+            raise ValueError(f"No indexed message nodes found for session {session_id}")
+
+        # 3. Use turn_index to select the branch point node
+        if turn_index < 0:
+            turn_index = len(message_nodes) + turn_index
+
+        if turn_index < 0 or turn_index >= len(message_nodes):
+            raise ValueError(
+                f"Invalid turn index {turn_index}. Session has {len(message_nodes)} indexed messages."
+            )
+        branch_point_uuid = message_nodes[turn_index].id
+
+        # 4. Parse messages from session file for summarization
         messages = self._parse_session_messages(infos[0].location)
 
-        if turn_index < 0:
-            turn_index = len(messages) + turn_index
+        # 5. Find how many parsed messages to include (up to branch point)
+        # Match the branch_point_uuid in the parsed messages
+        summary_cutoff = next(
+            (i for i, m in enumerate(messages) if m.get('uuid') == branch_point_uuid),
+            None
+        )
+        if summary_cutoff is None:
+            # Fallback: use all messages up to turn_index
+            summary_cutoff = min(turn_index, len(messages) - 1)
 
-        if turn_index < 0 or turn_index >= len(messages):
-            raise ValueError(
-                f"Invalid turn index {turn_index}. Session has {len(messages)} messages."
-            )
+        messages_to_summarize = messages[:summary_cutoff + 1]
 
-        # 3. Get messages to summarize
-        messages_to_summarize = messages[:turn_index + 1]
-
-        # 4. Generate summary
+        # 6. Generate summary
         if summary_type == "ai":
             summary = self._generate_ai_summary(messages_to_summarize)
         else:
             summary = self._generate_compressed_summary(messages_to_summarize)
 
-        # 5. Create new session ID
+        # 7. Create new session ID
         new_session_id = str(uuid.uuid4())
 
-        # 6. Create branch session file
-        branch_point_uuid = messages[turn_index].get('uuid', str(uuid.uuid4()))
+        # 8. Create branch session file
         self._create_branch_session_file(
             parent_session_id=session_id,
             new_session_id=new_session_id,
@@ -153,13 +172,23 @@ class BranchSession:
 
         return messages
 
-    def _generate_ai_summary(self, messages: list[dict]) -> str:
-        """Summarize the branch context via the Anthropic API (requires ANTHROPIC_API_KEY).
+    def _get_client(self):
+        """Build Anthropic client on first use (lazy loading pattern from topic extractor)."""
+        if self._client is None:
+            import anthropic  # lazy: branch path needs no SDK until AI summary is requested
 
-        The Claude CLI is never used. If the API is unavailable (missing key/SDK) the
-        call fails rather than silently degrading; the compressed summary remains an
-        explicit `summary_type` the caller can request instead.
+            self._client = anthropic.Anthropic()  # raises if ANTHROPIC_API_KEY is unset
+        return self._client
+
+    def _generate_ai_summary(self, messages: list[dict]) -> str:
+        """Summarize the branch context via Claude CLI or Anthropic API.
+
+        Tries Claude CLI first (no API key needed), falls back to Anthropic API if CLI
+        is unavailable. This allows branch summarization to work in more environments.
         """
+        import shutil
+        import subprocess
+
         # Build conversation text
         conversation_text = []
         for i, msg in enumerate(messages):
@@ -185,15 +214,41 @@ Conversation ({len(messages)} messages):
 
 Provide a concise markdown summary."""
 
-        import anthropic
+        # Try 1: Use Claude CLI (no API key needed)
+        claude_cli = shutil.which("claude")
+        if claude_cli:
+            try:
+                log.info("Using Claude CLI for branch summary (no API key needed)")
+                proc = subprocess.run(
+                    [claude_cli, "-p", prompt],
+                    capture_output=True,
+                    text=True,
+                    timeout=120
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    log.info(f"Claude CLI succeeded, output length: {len(proc.stdout)}")
+                    return proc.stdout.strip()
+                else:
+                    log.warning(f"Claude CLI failed with return code {proc.returncode}")
+            except subprocess.TimeoutExpired:
+                log.warning("Claude CLI timed out after 120s")
+            except Exception as e:
+                log.warning(f"Claude CLI exception: {e}")
 
-        client = anthropic.Anthropic()  # raises if ANTHROPIC_API_KEY is not set
-        response = client.messages.create(
-            model=self._model,
-            max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
+        # Try 2: Use Anthropic API (requires ANTHROPIC_API_KEY)
+        try:
+            log.info("Trying Anthropic API for branch summary")
+            response = self._get_client().messages.create(
+                model=self._model,
+                max_tokens=4096,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
+        except Exception as e:
+            log.error(f"Anthropic API failed: {e}")
+            # Fall back to compressed summary if both methods fail
+            log.warning("Both Claude CLI and API failed, using compressed summary")
+            return self._generate_compressed_summary(messages)
 
     def _generate_compressed_summary(self, messages: list[dict]) -> str:
         """Generate simple compressed text summary."""

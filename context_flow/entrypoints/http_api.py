@@ -16,7 +16,7 @@ GET  /graph[?include=]                → {nodes, edges} across all sessions
 GET  /nodes/<node_id>/source          → original conversation content (click-through)
 POST /sessions/<id>/index             → index one old session (idempotent)
 POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
-POST /sessions/<id>/branch            → create branch at turn index {"turn_index": N, "summary_type": "ai"}
+POST /sessions/<id>/branch            → create branch at turn {"turn_index": N, "summary_type": "ai"|"compressed"}
 POST /index   {"all": true} | {"session_id": …}
 POST /api/chat {"sessionId": …, "prompt": …}  → stream `claude -p` (NDJSON), then index the
                                        session so the new turn folds into the graph
@@ -127,8 +127,10 @@ def dispatch(
         session_id = m.group(1)
         body = body or {}
         turn_index = body.get("turn_index")
+
         if turn_index is None:
             return 400, {"error": "turn_index is required"}
+
         summary_type = body.get("summary_type", "ai")
         if summary_type not in ("ai", "compressed"):
             return 400, {"error": "summary_type must be 'ai' or 'compressed'"}
