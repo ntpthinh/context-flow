@@ -18,7 +18,7 @@ html,body{height:100vh;width:100%;overflow:hidden;background:var(--paper);color:
 .logo{font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px;}
 .logo-mark{width:20px;height:20px;border:1.5px solid var(--ink);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:9px;font-family:var(--mono);}
 select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);background:var(--paper2);border:1px solid var(--rule);border-radius:5px;padding:4px 8px;cursor:pointer;}
-#sess{max-width:300px;}
+#proj{max-width:220px;}#sess{max-width:260px;}
 .act{font-family:var(--ui);font-size:12px;font-weight:600;color:var(--paper);background:var(--ink);border:1px solid var(--ink);border-radius:5px;padding:4px 11px;cursor:pointer;}
 .act:hover{opacity:.85;}.act:disabled{opacity:.45;cursor:default;}
 .spacer{margin-left:auto;}.hint{font-family:var(--mono);font-size:11px;color:var(--ink3);}
@@ -89,6 +89,7 @@ select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);backgrou
 <div class="app">
   <div class="topbar">
     <div class="logo"><div class="logo-mark">cf</div>Context Flow</div>
+    <select id="proj" title="Project"></select>
     <select id="sess" title="Session"></select>
     <select id="include" class="toggle" title="Which turns to show">
       <option value="conversation">conversation only</option>
@@ -127,7 +128,7 @@ select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);backgrou
   </div>
 </div>
 <script>
-let SESSIONS=[],cur=null,INCLUDE="conversation",GRAPH={nodes:[],edges:[]},sending=false;
+let SESSIONS=[],PROJ=null,cur=null,INCLUDE="conversation",GRAPH={nodes:[],edges:[]},sending=false;
 let V=[],POS={},NBYID={},cam={x:0,y:0,zoom:1},animT=0,hov=null,sel=null,expanded=null;
 const $=s=>document.querySelector(s);
 const esc=s=>(s||"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
@@ -158,26 +159,49 @@ const COL={message:"#C8D3F0",decision:"#2DD4A0",branch:"#6B8AFF",schema:"#A78BFA
 const RAD={decision:12,branch:11,tool:6};
 
 /* ---- sessions ---- */
+function fmtDate(mt){if(!mt)return"";return new Date(mt*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});}
+function projName(cwd){return (cwd||"").split("/").filter(Boolean).pop()||cwd||"(unknown)";}
+
 async function loadSessions(){
   const d=await getJSON("/sessions");SESSIONS=d.sessions||[];
-  $("#sess").innerHTML=SESSIONS.map(s=>{const name=(s.cwd||"").split("/").filter(Boolean).pop()||s.sessionId.slice(0,8);
-    return '<option value="'+s.sessionId+'">'+esc(name)+" · "+s.sessionId.slice(0,8)+(s.indexed?" ("+s.nodes+")":" — new")+'</option>';}).join("");
+  renderProjects();
+}
+function projectList(){
+  const map=new Map();
+  for(const s of SESSIONS){const k=s.cwd||"(unknown)";const e=map.get(k)||{cwd:k,count:0,mtime:0,indexed:0};
+    e.count++;e.mtime=Math.max(e.mtime,s.mtime||0);if(s.indexed)e.indexed++;map.set(k,e);}
+  return [...map.values()].sort((a,b)=>b.mtime-a.mtime);
+}
+function renderProjects(){
+  const projs=projectList();
+  if(cur){const s=SESSIONS.find(x=>x.sessionId===cur);if(s)PROJ=s.cwd;}      // follow the open session
+  if(!PROJ||!projs.some(p=>p.cwd===PROJ))PROJ=(projs[0]||{}).cwd||null;
+  $("#proj").innerHTML=projs.map(p=>'<option value="'+esc(p.cwd)+'">'+esc(projName(p.cwd))+" ("+p.count+")</option>").join("");
+  if(PROJ)$("#proj").value=PROJ;
+  renderSessionDropdown();
+}
+function renderSessionDropdown(){
+  const list=SESSIONS.filter(s=>(s.cwd||"(unknown)")===PROJ).sort((a,b)=>(b.mtime||0)-(a.mtime||0));
+  $("#sess").innerHTML=list.map(s=>'<option value="'+s.sessionId+'">'+s.sessionId.slice(0,8)+" · "+fmtDate(s.mtime)+(s.indexed?" ("+s.nodes+")":" — new")+'</option>').join("");
+  if(!list.some(s=>s.sessionId===cur))cur=(list[0]||{}).sessionId||null;   // keep cur in this project
   if(cur)$("#sess").value=cur;
 }
-function curCwd(){const s=SESSIONS.find(x=>x.sessionId===cur);return s?s.cwd:"";}
+function curCwd(){const s=SESSIONS.find(x=>x.sessionId===cur);return s?s.cwd:(PROJ||"");}
 
 /* ---- load everything for a session ---- */
 async function loadAll(){
+  if(!cur){GRAPH={nodes:[],edges:[]};NBYID={};await renderChat();build();
+    $("#empty").style.display="";$("#empty").textContent="No sessions in this project.";updateIndexBtn();return;}
   $("#empty").style.display="";$("#empty").textContent="Loading…";
-  const s=SESSIONS.find(x=>x.sessionId===cur);
-  if(s&&!s.indexed){$("#empty").textContent="Indexing "+cur.slice(0,8)+"…";await post("/sessions/"+encodeURIComponent(cur)+"/index");await loadSessions();}
+  // no auto-index: show whatever's indexed; the Index button is the deliberate step.
   GRAPH=await getJSON("/sessions/"+encodeURIComponent(cur)+"/graph?include="+INCLUDE);
   NBYID={};(GRAPH.nodes||[]).forEach(n=>NBYID[n.id]=n);
   expanded=null;sel=null;closePanel();
   await renderChat();
   build();fit();
+  const idx=(SESSIONS.find(x=>x.sessionId===cur)||{}).indexed;
   $("#empty").style.display=GRAPH.nodes.length?"none":"";
-  if(!GRAPH.nodes.length)$("#empty").textContent="No graph yet — chat below or click Index.";
+  if(!GRAPH.nodes.length)$("#empty").textContent=idx?"No turns in this session.":"Not indexed yet — click Index ↑";
   $("#hint").textContent=GRAPH.nodes.length?GRAPH.nodes.length+" nodes · "+GRAPH.edges.length+" edges":"";
   updateIndexBtn();
 }
@@ -331,15 +355,15 @@ function jumpChat(mid){const el=document.getElementById("chat-"+mid);if(!el)retu
   window.addEventListener("mousemove",e=>{if(!d)return;cs.style.width=Math.max(320,Math.min(720,cw+(e.clientX-sx)))+"px";resize();});
   window.addEventListener("mouseup",()=>{d=false;});})();
 
+$("#proj").addEventListener("change",e=>{PROJ=e.target.value;cur=null;renderSessionDropdown();loadAll();});
 $("#sess").addEventListener("change",e=>{cur=e.target.value;loadAll();});
 $("#include").addEventListener("change",e=>{INCLUDE=e.target.value;loadAll();});
 $("#reindex").addEventListener("click",reindex);
 
 (async function init(){
-  await loadSessions();
-  const params=new URLSearchParams(location.search);
-  cur=params.get("session")||(SESSIONS.find(s=>s.indexed)||SESSIONS[0]||{}).sessionId||null;
-  if(cur){$("#sess").value=cur;await loadAll();}
+  cur=new URLSearchParams(location.search).get("session")||null;
+  await loadSessions();   // groups projects → sessions; sets PROJ + cur (most-recent)
+  if(cur)await loadAll();
   requestAnimationFrame(draw);
 })();
 </script>
