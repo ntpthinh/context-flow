@@ -19,6 +19,13 @@ from ...application.ports import TranscriptRepository
 from ...domain.entities import QAPair, ToolCall, TranscriptInfo
 
 _TOOL_INPUT_MAX = 300
+_TITLE_MAX = 80
+
+
+def _clean_title(text: str) -> str:
+    """Collapse whitespace and truncate `text` for a one-line session label."""
+    line = " ".join((text or "").split())
+    return line[:_TITLE_MAX].rstrip()
 
 
 def _summarize_tool_input(value: object) -> str:
@@ -40,6 +47,11 @@ def _blocks(message: dict) -> list:
 
 def _is_real_user_prompt(event: dict) -> bool:
     if event.get("type") != "user":
+        return False
+    # System-injected user-role events aren't questions the user typed: `isMeta`
+    # marks skill loads / harness notes, and `origin` marks task notifications
+    # (e.g. the "◇ ultraplan …" status lines streamed in by a background task).
+    if event.get("isMeta") or event.get("origin"):
         return False
     blocks = _blocks(event.get("message", {}))
     if not blocks:
@@ -73,9 +85,8 @@ class FilesystemTranscriptRepository(TranscriptRepository):
         ]
 
     def _info(self, p: Path) -> TranscriptInfo:
-        return TranscriptInfo(
-            p.stem, str(p), self._first_cwd(p), p.stat().st_mtime, self._project(p)
-        )
+        cwd, title = self._head(p)
+        return TranscriptInfo(p.stem, str(p), cwd, p.stat().st_mtime, self._project(p), title)
 
     def _project(self, p: Path) -> str:
         """The project directory key: the path under projects_dir holding the file."""
@@ -153,7 +164,13 @@ class FilesystemTranscriptRepository(TranscriptRepository):
         return events
 
     @staticmethod
-    def _first_cwd(path: Path) -> str:
+    def _head(path: Path) -> tuple[str, str]:
+        """Scan a transcript once for its cwd and a human title (first user prompt).
+
+        Branch sessions open with an assistant summary and no user prompt; we fall
+        back to that first assistant text so they still get a readable title.
+        """
+        cwd, title, first_text = "", "", ""
         try:
             with open(path, encoding="utf-8") as fh:
                 for line in fh:
@@ -164,8 +181,14 @@ class FilesystemTranscriptRepository(TranscriptRepository):
                         event = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if event.get("cwd"):
-                        return event["cwd"]
+                    if not cwd and event.get("cwd"):
+                        cwd = event["cwd"]
+                    if not title and _is_real_user_prompt(event):
+                        title = _text(event)
+                    if not first_text and event.get("type") in ("user", "assistant"):
+                        first_text = _text(event)
+                    if cwd and title:
+                        break
         except OSError:
             pass
-        return ""
+        return cwd, _clean_title(title or first_text)

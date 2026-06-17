@@ -161,6 +161,7 @@ class TranscriptInfo:
     cwd: str
     mtime: float
     project: str = ""
+    title: str = ""  # human label (first user prompt), for display instead of the id
 
 
 @dataclass(frozen=True)
@@ -173,3 +174,4 @@ class SessionSummary:
     indexed: bool
     nodes: int
     project: str = ""
+    title: str = ""

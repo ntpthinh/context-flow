@@ -210,9 +210,10 @@ function renderProjects(){
   if(PROJ)$("#proj").value=PROJ;
   renderSessionDropdown();
 }
+function sessName(s){return (s.title&&s.title.trim())||s.sessionId.slice(0,8);}
 function renderSessionDropdown(){
   const list=SESSIONS.filter(s=>projKey(s)===PROJ).sort((a,b)=>(b.mtime||0)-(a.mtime||0));
-  $("#sess").innerHTML=list.map(s=>'<option value="'+s.sessionId+'">'+(s.indexed?"● ":"○ ")+s.sessionId.slice(0,8)+" · "+fmtDate(s.mtime)+(s.indexed?" · "+s.nodes+" nodes":" · not indexed")+'</option>').join("");
+  $("#sess").innerHTML=list.map(s=>'<option value="'+s.sessionId+'" title="'+esc(sessName(s))+'">'+(s.indexed?"● ":"○ ")+esc(sessName(s))+" · "+fmtDate(s.mtime)+(s.indexed?" · "+s.nodes+" nodes":" · not indexed")+'</option>').join("");
   if(!list.some(s=>s.sessionId===cur))cur=(list[0]||{}).sessionId||null;   // keep cur in this project
   if(cur)$("#sess").value=cur;
 }

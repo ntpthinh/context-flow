@@ -24,6 +24,11 @@ def test_project_derived_from_directory(container):
     assert sessions["sess-1"].project == "-proj"
 
 
+def test_session_title_is_first_prompt(container):
+    sessions = {s.session_id: s for s in container.list_sessions.execute()}
+    assert sessions["sess-1"].title == "How do I create a SQLite table in Python?"
+
+
 def test_project_groups_sessions_without_cwd(tmp_path):
     # a transcript that never records a cwd still belongs to its on-disk project
     from context_flow.infrastructure.container import Container

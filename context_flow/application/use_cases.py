@@ -125,6 +125,7 @@ class ListSessions:
                 indexed=t.session_id in counts,
                 nodes=counts.get(t.session_id, 0),
                 project=t.project,
+                title=t.title,
             )
             for t in self._transcripts.list_available()
         ]

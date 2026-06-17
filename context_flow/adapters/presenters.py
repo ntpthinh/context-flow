@@ -81,6 +81,7 @@ def session_to_dict(summary: SessionSummary) -> dict:
         "sessionId": summary.session_id,
         "cwd": summary.cwd,
         "project": summary.project,
+        "title": summary.title,
         "mtime": summary.mtime,
         "indexed": summary.indexed,
         "nodes": summary.nodes,
