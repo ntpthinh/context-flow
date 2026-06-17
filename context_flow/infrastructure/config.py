@@ -23,7 +23,9 @@ SUPPORTED_MODELS = (
     "claude-sonnet-4-6",
     "claude-haiku-4-5",
 )
-DEFAULT_MODEL = "claude-opus-4-8"
+# Topic extraction runs once per Q→A turn — a cheap, high-volume classification task — so
+# the default is the lowest-cost model. Bump it (CLI/HTTP `/model`) for richer node labels.
+DEFAULT_MODEL = "claude-haiku-4-5"
 
 
 @dataclass(frozen=True)

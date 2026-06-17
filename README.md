@@ -139,7 +139,7 @@ make check     # lint + tests
 | `CONTEXT_FLOW_HOME` | `~/.context-flow` | data directory (DB + log) |
 | `CONTEXT_FLOW_DB` | `$CONTEXT_FLOW_HOME/graph.db` | SQLite path |
 | `CONTEXT_FLOW_PROJECTS_DIR` | `~/.claude/projects` | where transcripts are read from |
-| `CONTEXT_FLOW_MODEL` | `claude-opus-4-8` | model for the Claude extractor |
+| `CONTEXT_FLOW_MODEL` | `claude-haiku-4-5` | extraction model (cheapest by default; raise for richer labels) |
 | `CONTEXT_FLOW_EXTRACTOR` | `claude` | `claude` (SDK→CLI→keyword), `claude_cli`, or `keyword` |
 | `CONTEXT_FLOW_HOST` / `CONTEXT_FLOW_PORT` | `127.0.0.1` / `8765` | server bind |
 
