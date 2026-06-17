@@ -17,6 +17,9 @@ GET  /nodes/<node_id>/source          → original conversation content (click-t
 POST /sessions/<id>/index             → index one old session (idempotent)
 POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
 POST /sessions/<id>/branch            → create branch at turn {"turn_index": N, "summary_type": "ai"|"compressed"}
+GET  /sessions/<id>/adrs              → list the session's decision records (ADRs)
+POST /sessions/<id>/adrs              → record an ADR {"title", "decision",
+                                       "context", "consequences", "status", "source_message_id"}
 POST /index   {"all": true} | {"session_id": …}
 POST /api/chat {"sessionId": …, "prompt": …}  → stream `claude -p` (NDJSON), then index the
                                        session so the new turn folds into the graph
@@ -46,6 +49,7 @@ _CONVO_RE = re.compile(r"^/sessions/([^/]+)/conversation$")
 _INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
 _REINDEX_RE = re.compile(r"^/sessions/([^/]+)/reindex$")
 _BRANCH_RE = re.compile(r"^/sessions/([^/]+)/branch$")
+_ADRS_RE = re.compile(r"^/sessions/([^/]+)/adrs$")
 _SOURCE_RE = re.compile(r"^/nodes/([^/]+)/source$")
 
 # include= → which node origins to return
@@ -103,6 +107,13 @@ def dispatch(
             return 404, {"error": f"no transcript found for session {m.group(1)!r}"}
         return 200, {"pairs": [presenters.pair_to_dict(p) for p in pairs]}
 
+    m = _ADRS_RE.match(path)
+    if m and method == "GET":
+        adrs = container.list_adrs.execute(m.group(1))
+        return 200, {"adrs": [presenters.node_to_dict(n) for n in adrs]}
+    if m and method == "POST":
+        return _create_adr(container, m.group(1), body or {})
+
     m = _SOURCE_RE.match(path)
     if method == "GET" and m:
         source = container.get_node_source.execute(m.group(1))
@@ -156,6 +167,22 @@ def dispatch(
         return 400, {"error": 'POST /index requires {"all": true} or {"session_id": "..."}'}
 
     return 404, {"error": "not found", "method": method, "path": path}
+
+
+def _create_adr(container: Container, session_id: str, body: dict) -> tuple[int, dict]:
+    try:
+        node = container.create_adr.execute(
+            session_id=session_id,
+            title=body.get("title") or "",
+            decision=body.get("decision") or "",
+            context=body.get("context") or "",
+            consequences=body.get("consequences") or "",
+            status=body.get("status") or "accepted",
+            source_message_id=body.get("source_message_id"),
+        )
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    return 200, presenters.node_to_dict(node)
 
 
 def _index_one(container: Container, session_id: str) -> tuple[int, dict]:

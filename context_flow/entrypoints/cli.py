@@ -8,6 +8,8 @@ context-flow graph --all              # the full graph across sessions
 context-flow source <node_id>         # original conversation content for a node
 context-flow model [<model_id>]       # show, or set, the Claude model used for extraction
 context-flow branch <session_id> <turn_index>  # create branch with summarized context
+context-flow adrs <session_id>        # list a session's decision records (ADRs)
+context-flow adr <session_id> --title T --decision D  # record a new ADR
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import json
 import sys
 
 from ..adapters import presenters
+from ..domain.adr import ADR_STATUSES
 from ..infrastructure import config
 from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
@@ -57,6 +60,27 @@ def main(argv: list[str] | None = None) -> int:
     p_branch.add_argument("session_id", help="session to branch from")
     p_branch.add_argument("turn_index", type=int, help="turn index to branch at (summarize 0 to this)")
     p_branch.add_argument("--type", choices=["ai", "compressed"], default="ai", help="summary type (default: ai)")
+
+    p_adrs = sub.add_parser("adrs", help="list a session's decision records (ADRs)")
+    p_adrs.add_argument("session_id", help="session to list ADRs for")
+
+    p_adr = sub.add_parser("adr", help="record a new ADR for a session")
+    p_adr.add_argument("session_id", help="session to record the ADR in")
+    p_adr.add_argument("--title", required=True, help="short title for the decision")
+    p_adr.add_argument("--decision", required=True, help="what was decided")
+    p_adr.add_argument("--context", default="", help="where it came from / the situation")
+    p_adr.add_argument("--consequences", default="", help="why / the trade-offs accepted")
+    p_adr.add_argument(
+        "--status",
+        choices=list(ADR_STATUSES),
+        default="accepted",
+        help="ADR lifecycle status (default: accepted)",
+    )
+    p_adr.add_argument(
+        "--from-message",
+        dest="source_message_id",
+        help="message/turn id this decision came from (provenance)",
+    )
 
     args = parser.parse_args(argv)
     container = Container(from_env())
@@ -142,6 +166,39 @@ def main(argv: list[str] | None = None) -> int:
             import traceback
             traceback.print_exc()
             return 1
+
+    if args.command == "adrs":
+        adrs = container.list_adrs.execute(args.session_id)
+        if not adrs:
+            print(f"No ADRs recorded for session {args.session_id!r}")
+            return 0
+        for n in adrs:
+            m = n.meta
+            print(f"[{m.get('status', '?')}] {m.get('title', n.label)}")
+            print(f"  decision: {m.get('decision', '')}")
+            if m.get("context"):
+                print(f"  context:  {m['context']}")
+            if m.get("consequences"):
+                print(f"  why:      {m['consequences']}")
+            print(f"  id: {n.id}")
+        return 0
+
+    if args.command == "adr":
+        try:
+            node = container.create_adr.execute(
+                session_id=args.session_id,
+                title=args.title,
+                decision=args.decision,
+                context=args.context,
+                consequences=args.consequences,
+                status=args.status,
+                source_message_id=args.source_message_id,
+            )
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"✓ Recorded ADR {node.id}: {node.label}")
+        return 0
 
     return 2
 

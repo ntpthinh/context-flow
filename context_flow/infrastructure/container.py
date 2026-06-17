@@ -11,6 +11,7 @@ from __future__ import annotations
 from ..adapters.persistence.sqlite_repository import SqliteGraphRepository
 from ..adapters.topics.keyword import KeywordTopicExtractor
 from ..adapters.transcripts.filesystem import FilesystemTranscriptRepository
+from ..application.adr import CreateADR, ListADRs
 from ..application.ports import TopicExtractor
 from ..application.branch import BranchSession
 from ..application.use_cases import (
@@ -46,6 +47,8 @@ class Container:
         self.branch_session = BranchSession(
             self.transcripts, self.graph, settings.projects_dir, settings.model
         )
+        self.create_adr = CreateADR(self.graph)
+        self.list_adrs = ListADRs(self.graph)
 
     def set_model(self, model: str) -> None:
         """Re-wire extraction to use `model` (in-process). Persist separately via config."""
