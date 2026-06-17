@@ -140,12 +140,20 @@ make check     # lint + tests
 | `CONTEXT_FLOW_DB` | `$CONTEXT_FLOW_HOME/graph.db` | SQLite path |
 | `CONTEXT_FLOW_PROJECTS_DIR` | `~/.claude/projects` | where transcripts are read from |
 | `CONTEXT_FLOW_MODEL` | `claude-opus-4-8` | model for the Claude extractor |
-| `CONTEXT_FLOW_EXTRACTOR` | `claude` | `claude` or `keyword` (no API) |
+| `CONTEXT_FLOW_EXTRACTOR` | `claude` | `claude` (SDK→CLI→keyword), `claude_cli`, or `keyword` |
 | `CONTEXT_FLOW_HOST` / `CONTEXT_FLOW_PORT` | `127.0.0.1` / `8765` | server bind |
 
 ## Topic extractors
 
-`TopicExtractor` (an application port) is the plug point. `ClaudeTopicExtractor` uses
-`claude-opus-4-8` with structured output at `effort: "low"`; `KeywordTopicExtractor` is a no-API
-fallback for offline use and tests. Add your own by implementing the port and wiring it into
+`TopicExtractor` (an application port) is the plug point, and it determines the **node names**
+(decision label = `keyword`, message label = `description`). Three implementations:
+
+- `ClaudeTopicExtractor` — Anthropic **SDK** with structured output (`effort: "low"`); needs
+  `ANTHROPIC_API_KEY`.
+- `ClaudeCliTopicExtractor` — drives the local **`claude` CLI** (Claude Code subscription); **no
+  API key required**. Ideal when you have Claude Code but no API key.
+- `KeywordTopicExtractor` — no-API offline fallback (crude single-word names); used for tests.
+
+The default `claude` extractor tries SDK → CLI → keyword, so indexing yields real topic names
+wherever the environment allows. Add your own by implementing the port and wiring it into
 `infrastructure/container.py`.

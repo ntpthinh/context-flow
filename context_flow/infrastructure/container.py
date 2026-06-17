@@ -59,12 +59,30 @@ class Container:
 
     @staticmethod
     def _build_extractor(name: str, model: str) -> TopicExtractor:
+        """Build the configured extractor.
+
+        ``keyword`` and ``claude_cli`` are explicit. The default ``claude`` prefers the
+        SDK, then the ``claude`` CLI (no API key needed), then the keyword fallback — so
+        indexing produces real topic names wherever the environment allows.
+        """
         if name == "keyword":
             return KeywordTopicExtractor()
+        if name == "claude_cli":
+            return Container._cli_or_keyword(model)
         try:
             from ..adapters.topics.claude import ClaudeTopicExtractor
 
             return ClaudeTopicExtractor(model)
         except Exception as exc:
-            log.warning("claude extractor unavailable (%s); using keyword fallback", exc)
+            log.warning("claude SDK extractor unavailable (%s); trying claude CLI", exc)
+            return Container._cli_or_keyword(model)
+
+    @staticmethod
+    def _cli_or_keyword(model: str) -> TopicExtractor:
+        try:
+            from ..adapters.topics.claude_cli import ClaudeCliTopicExtractor
+
+            return ClaudeCliTopicExtractor(model)
+        except Exception as exc:
+            log.warning("claude CLI extractor unavailable (%s); using keyword fallback", exc)
             return KeywordTopicExtractor()
