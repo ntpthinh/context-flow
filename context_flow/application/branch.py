@@ -270,17 +270,41 @@ Provide a concise markdown summary."""
         # Create new session file
         session_file = project_dir / f"{new_session_id}.jsonl"
 
-        # Create summary message
+        # Create synthetic user request and summary response
         now = time.time()
         timestamp = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now))
 
+        user_uuid = str(uuid.uuid4())
+        assistant_uuid = str(uuid.uuid4())
+
+        # User message: synthetic request for summary
+        user_entry = {
+            "type": "user",
+            "sessionId": new_session_id,
+            "cwd": parent_cwd,
+            "uuid": user_uuid,
+            "timestamp": timestamp,
+            "parentUuid": None,
+            "message": {
+                "role": "user",
+                "content": f"Summarize the conversation context from session {parent_session_id[:8]}",
+                "type": "message"
+            },
+            "meta": {
+                "branch_from": parent_session_id,
+                "branch_point": branch_point_uuid,
+                "is_synthetic": True
+            }
+        }
+
+        # Assistant message: the actual summary
         summary_entry = {
             "type": "assistant",
             "sessionId": new_session_id,
             "cwd": parent_cwd,
-            "uuid": str(uuid.uuid4()),
+            "uuid": assistant_uuid,
             "timestamp": timestamp,
-            "parentUuid": None,
+            "parentUuid": user_uuid,
             "message": {
                 "role": "assistant",
                 "content": [
@@ -299,6 +323,7 @@ Provide a concise markdown summary."""
         }
 
         with open(session_file, 'w') as f:
+            f.write(json.dumps(user_entry) + '\n')
             f.write(json.dumps(summary_entry) + '\n')
 
         log.info(f"Created branch session file: {session_file}")
