@@ -8,13 +8,13 @@ never stores `x`/`y`.
 
 ## Graph model (frontend contract)
 
-Each Q→A pair produces, at minimum, two nodes plus edges:
+Each Q→A pair produces **one** `message` node — the whole question→answer turn:
 
-- a **`message`** node — the conversational turn; carries provenance (`refs` + `meta.messageId`)
-  so clicking it can navigate back to the original conversation;
-- a **`decision`** node — carries the extracted topic as its `label`;
-- a **`produces`** edge `message → decision`;
-- a **`next`** edge from the previous pair's message node (conversation flow).
+- its **`label`** is a short topic (a few words) extracted from **both** the question and the
+  answer; `meta` also carries the longer `description` and a `preview`;
+- it carries provenance (`refs` + `meta.messageId`) so clicking it navigates back to the
+  original conversation (full Q/A text lives in the source store, not the node);
+- a **`next`** edge links it from the previous pair's node (conversation flow).
 
 Enrichments emitted alongside the pair (all idempotent, ids derived deterministically):
 

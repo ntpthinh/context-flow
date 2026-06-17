@@ -1,10 +1,9 @@
 """Map a parsed Q→A pair + its topic into frontend graph elements.
 
-Per pair we emit:
-  - a ``message`` node (the conversational turn; carries provenance to navigate back),
-  - a ``decision`` node (carries the extracted topic), and
-  - a ``produces`` edge message→decision,
-  - plus a ``next`` edge from the previous pair's message node (conversation flow),
+One node per pair: a single ``message`` node represents the whole question→answer turn.
+Its ``label`` is the extracted short topic (a few words drawn from *both* question and
+answer); the full Q/A text lives in the source store for click-through. We also emit:
+  - a ``next`` edge from the previous pair's message node (conversation flow),
   - a ``tool`` node per tool call made while answering (``produces`` edge, hidden in the
     UI until the message node is clicked), and
   - a seed KB node (``schema``/``service``/``api``) per recognised backticked token
@@ -18,6 +17,7 @@ ids and storage de-dupes on them.
 from __future__ import annotations
 
 import hashlib
+import re
 
 from .classification import classify_origin
 from .entities import ConversationSource, Edge, MessageRef, Node, QAPair, Topic
@@ -25,6 +25,7 @@ from .heuristics import extract_seed_entities
 from .timeutil import iso_to_ms
 
 PREVIEW_LEN = 80
+_TOOL_SUFFIX = re.compile(r":tool:\d+$")
 
 
 def _seed_node_id(session_id: str, label: str) -> str:
@@ -32,14 +33,16 @@ def _seed_node_id(session_id: str, label: str) -> str:
     return f"{session_id}:kb:{digest}"
 
 
-def decision_node_id(message_id: str) -> str:
-    return f"{message_id}:decision"
-
-
 def message_id_of(node_id: str) -> str:
-    """Resolve any node id back to its originating message id (for source lookup)."""
-    suffix = ":decision"
-    return node_id[: -len(suffix)] if node_id.endswith(suffix) else node_id
+    """Resolve a node id back to its originating message id (for source lookup).
+
+    The turn node *is* the message (id == prompt uuid). Tool nodes carry a ``:tool:N``
+    suffix; strip it so a tool's source resolves to its message. (``:decision`` is kept
+    for backward-compatibility with any graphs built before the single-node model.)
+    """
+    if node_id.endswith(":decision"):
+        return node_id[: -len(":decision")]
+    return _TOOL_SUFFIX.sub("", node_id)
 
 
 def build_graph(
@@ -54,52 +57,32 @@ def build_graph(
     created = iso_to_ms(pair.timestamp)
     origin = classify_origin(pair.question)
     mid = pair.uuid
-    did = decision_node_id(mid)
     ref = MessageRef(message_id=mid, session_id=session_id, reason="created")
 
-    # message node label = short description of the question; decision node label = keyword.
+    # one node per turn; label = the short topic (a few words from question + answer).
+    label = topic.keyword or (topic.description or pair.question)[:PREVIEW_LEN] or "message"
     message_node = Node(
         id=mid,
         type="message",
-        label=(topic.description or pair.question[:PREVIEW_LEN] or "message"),
+        label=label,
         state="seed",
         refs=[ref],
         meta={
             "type": "message",
             "messageId": mid,
             "role": "user",
-            "preview": pair.question[:PREVIEW_LEN],
+            "topic": topic.keyword,
             "description": topic.description,
+            "preview": pair.question[:PREVIEW_LEN],
         },
         session_id=session_id,
         created_at=created,
         updated_at=updated_at_ms,
         origin=origin,
     )
-    decision_node = Node(
-        id=did,
-        type="decision",
-        label=topic.keyword or "topic",
-        state="seed",
-        refs=[ref],
-        meta={"type": "decision", "keyword": topic.keyword},
-        session_id=session_id,
-        created_at=created,
-        updated_at=updated_at_ms,
-        origin=origin,
-    )
 
-    nodes = [message_node, decision_node]
-    edges = [
-        Edge(
-            id=f"{mid}->{did}:produces",
-            from_id=mid,
-            to_id=did,
-            type="produces",
-            session_id=session_id,
-            created_at=created,
-        )
-    ]
+    nodes = [message_node]
+    edges: list[Edge] = []
     if pair.parent_uuid:
         edges.append(
             Edge(

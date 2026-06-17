@@ -7,7 +7,9 @@ parsed from a transcript, `Topic` is what an extractor produces, and
 node back to the original conversation.
 
 The `Literal` types spell out the full frontend taxonomy for documentation even though
-the backend currently only emits `message`/`decision` nodes and `next`/`produces` edges.
+the backend currently emits one `message` node per turn (label = short topic), plus
+`tool` nodes and `schema`/`service`/`api` KB seeds, joined by `next`/`produces`/
+`references` edges.
 """
 
 from __future__ import annotations

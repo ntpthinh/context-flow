@@ -98,8 +98,7 @@ select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);backgrou
         <div class="pbody"><div class="pdesc" id="pdesc"></div><div id="pconn"></div><div id="pact"></div></div>
       </div>
       <div class="legend">
-        <div class="gl"><div class="gd" style="background:#C8D3F0"></div>message</div>
-        <div class="gl"><div class="gd" style="background:#2DD4A0"></div>decision (topic)</div>
+        <div class="gl"><div class="gd" style="background:#C8D3F0"></div>turn · Q&amp;A topic</div>
         <div class="gl"><div class="gd" style="background:#A78BFA"></div>schema/service/api</div>
         <div class="gl"><div class="gd" style="background:#5FB8A6"></div>tool · click a message</div>
       </div>
@@ -244,9 +243,8 @@ function showPanel(v){
   $("#plabel").textContent=n.label||n.id;
   $("#prole").textContent=v.t==="message"?"message · "+(n.sessionId||"").slice(0,8):(v.t==="tool"?"tool call":v.t+" · "+(n.state||""));
   let desc="";
-  if(v.t==="message")desc=(n.meta&&(n.meta.preview||n.meta.description))||n.label;
+  if(v.t==="message")desc=(n.meta&&(n.meta.description||n.meta.preview))||n.label;
   else if(v.t==="tool")desc=(n.meta&&n.meta.input)||"Tool call.";
-  else if(v.t==="decision")desc="Topic extracted for this turn.";
   else desc="Referenced KB entity ("+v.t+", "+n.state+").";
   $("#pdesc").textContent=desc;
   const nb=neighbors(v.id),pc=$("#pconn");

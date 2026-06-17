@@ -12,10 +12,11 @@ from ...application.ports import TopicExtractor
 from ...domain.entities import Topic
 
 _SYSTEM = (
-    "You label developer conversations. Given one question and the assistant's answer, "
-    "extract exactly two things: (1) a single keyword (one or two words) that best "
-    "describes the exchange, and (2) a short one-sentence description of what the "
-    "question is asking. Respond only with the structured object."
+    "You label developer conversations for a knowledge graph. Given one question and the "
+    "assistant's answer, extract exactly two things: (1) a short topic label of three to "
+    "six words naming what the exchange is about, considering BOTH the question and the "
+    "answer (a noun phrase, not a sentence, no trailing punctuation); and (2) a short "
+    "one-sentence description of the question. Respond only with the structured object."
 )
 
 _SCHEMA = {
@@ -23,7 +24,7 @@ _SCHEMA = {
     "properties": {
         "keyword": {
             "type": "string",
-            "description": "A single keyword (one or two words) best describing the pair",
+            "description": "Short topic label, 3-6 words, naming the exchange (question + answer)",
         },
         "description": {
             "type": "string",

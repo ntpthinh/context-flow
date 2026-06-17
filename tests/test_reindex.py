@@ -13,24 +13,23 @@ class _StubExtractor(TopicExtractor):
 
 
 def test_reindex_reextracts_with_new_extractor(container):
-    # Initial index with the (keyword) extractor.
+    # Initial index: the single turn node carries the topic label.
     container.index_session.execute("sess-1")
-    decisions = [
-        n for n in container.get_session_graph.execute("sess-1")[0] if n.type == "decision"
+    messages = [
+        n for n in container.get_session_graph.execute("sess-1")[0] if n.type == "message"
     ]
-    assert all(n.label != "reindexed" for n in decisions)
+    assert messages and all(n.label != "reindexed" for n in messages)
 
     # Plain re-index is idempotent — labels unchanged.
     assert container.index_session.execute("sess-1") == 0
 
-    # Swap in a "new model" and re-index: labels must change.
+    # Swap in a "new model" and re-index: the topic labels must change.
     new_ingest = IngestTranscript(container.transcripts, _StubExtractor(), container.graph)
     reindex = ReindexSession(container.transcripts, container.graph, new_ingest)
     assert reindex.execute("sess-1") == 2  # both pairs re-extracted
 
-    nodes = container.get_session_graph.execute("sess-1")[0]
-    decisions = [n for n in nodes if n.type == "decision"]
-    assert decisions and all(n.label == "reindexed" for n in decisions)
+    messages = [n for n in container.get_session_graph.execute("sess-1")[0] if n.type == "message"]
+    assert messages and all(n.label == "reindexed" for n in messages)
     # Source content is refreshed too.
     src = container.get_node_source.execute("u1")
     assert src.keyword == "reindexed"

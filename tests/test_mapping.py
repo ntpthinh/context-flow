@@ -1,5 +1,5 @@
 from context_flow.domain.entities import QAPair, Topic
-from context_flow.domain.mapping import build_graph, decision_node_id, message_id_of
+from context_flow.domain.mapping import build_graph, message_id_of
 
 
 def _pair(parent="u1"):
@@ -15,37 +15,36 @@ def _pair(parent="u1"):
     )
 
 
-def test_emits_message_and_decision_nodes():
+def test_emits_one_message_node_labelled_by_topic():
     nodes, _edges, _source = build_graph(
         _pair(),
-        Topic(keyword="indexing", description="How to add a DB index"),
+        Topic(keyword="db indexing", description="How to add a DB index"),
         updated_at_ms=123,
         transcript_path="/t.jsonl",
     )
-    by_type = {n.type: n for n in nodes}
-    assert set(by_type) == {"message", "decision"}
-    assert by_type["message"].id == "u2"
-    assert by_type["decision"].id == "u2:decision" == decision_node_id("u2")
-    # decision node labelled by the keyword; message node labelled by the description
-    assert by_type["decision"].label == "indexing"
-    assert by_type["decision"].meta["keyword"] == "indexing"
-    assert by_type["message"].label == "How to add a DB index"
-    assert by_type["message"].meta["role"] == "user"
-    assert by_type["message"].meta["preview"].startswith("How to add")
-    assert by_type["message"].refs[0].message_id == "u2"
+    # one node per turn (no separate decision node)
+    assert [n.type for n in nodes] == ["message"]
+    node = nodes[0]
+    assert node.id == "u2"
+    # node name is the short topic (several words), not the question/description
+    assert node.label == "db indexing"
+    assert node.meta["topic"] == "db indexing"
+    assert node.meta["description"] == "How to add a DB index"
+    assert node.meta["role"] == "user"
+    assert node.refs[0].message_id == "u2"
 
 
-def test_produces_and_next_edges():
+def test_next_edge_links_previous_turn():
     _, edges, _ = build_graph(
         _pair(parent="u1"),
         Topic(keyword="indexing", description="add an index"),
         updated_at_ms=1,
         transcript_path="x",
     )
-    produces = next(e for e in edges if e.type == "produces")
-    assert produces.from_id == "u2" and produces.to_id == "u2:decision"
     nxt = next(e for e in edges if e.type == "next")
     assert nxt.from_id == "u1" and nxt.to_id == "u2"
+    # no produces edge without tools (no decision node any more)
+    assert all(e.type != "produces" for e in edges)
 
 
 def test_no_next_edge_without_parent():
@@ -67,11 +66,12 @@ def test_source_carries_provenance_and_ms_timestamp():
     )
     assert source.transcript_path == "/t.jsonl"
     assert source.question.startswith("How to add")
+    assert source.answer == "Run CREATE INDEX."  # full Q AND A live in the source
     assert source.keyword == "idx"
-    assert source.description == "add an index"
     assert source.created_at > 0  # ISO converted to epoch ms
 
 
 def test_message_id_of():
-    assert message_id_of("u2:decision") == "u2"
     assert message_id_of("u2") == "u2"
+    assert message_id_of("u2:tool:0") == "u2"  # tool node → its message
+    assert message_id_of("u2:decision") == "u2"  # legacy graphs still resolve

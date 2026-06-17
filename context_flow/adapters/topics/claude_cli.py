@@ -20,8 +20,9 @@ _MAX_CHARS = 6000
 _TIMEOUT_S = 120
 _JSON_OBJ = re.compile(r"\{.*\}", re.S)
 _PROMPT = (
-    "Label this developer Q&A for a knowledge graph. Reply with ONLY a JSON object "
-    '{{"keyword": "<one or two words naming the topic>", '
+    "Label this developer Q&A for a knowledge graph, considering BOTH the question and the "
+    "answer. Reply with ONLY a JSON object "
+    '{{"keyword": "<3-6 word topic label, a noun phrase, no trailing punctuation>", '
     '"description": "<one short sentence describing the question>"}} and nothing else.\n\n'
     "<question>\n{question}\n</question>\n\n<answer>\n{answer}\n</answer>"
 )
