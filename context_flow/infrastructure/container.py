@@ -14,6 +14,7 @@ from ..adapters.persistence.sqlite_repository import SqliteGraphRepository
 from ..adapters.topics.keyword import KeywordTopicExtractor
 from ..adapters.transcripts.filesystem import FilesystemTranscriptRepository
 from ..application.ports import TopicExtractor
+from ..application.branch import BranchSession
 from ..application.use_cases import (
     GetFullGraph,
     GetNodeSource,
@@ -44,6 +45,7 @@ class Container:
         self.get_session_graph = GetSessionGraph(self.graph)
         self.get_full_graph = GetFullGraph(self.graph)
         self.get_node_source = GetNodeSource(self.graph)
+        self.branch_session = BranchSession(self.transcripts, self.graph, settings.projects_dir)
 
     def set_model(self, model: str) -> None:
         """Re-wire extraction to use `model` (in-process). Persist separately via config."""

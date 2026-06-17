@@ -15,6 +15,7 @@ GET  /graph[?include=]                → {nodes, edges} across all sessions
 GET  /nodes/<node_id>/source          → original conversation content (click-through)
 POST /sessions/<id>/index             → index one old session (idempotent)
 POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
+POST /sessions/<id>/branch            → create branch at turn index {"turn_index": N, "summary_type": "ai"}
 POST /index   {"all": true} | {"session_id": …}
 
 `include` selects which turns to return: `conversation` (default — real dialogue only),
@@ -39,6 +40,7 @@ from ..infrastructure.container import Container
 _GRAPH_RE = re.compile(r"^/sessions/([^/]+)/graph$")
 _INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
 _REINDEX_RE = re.compile(r"^/sessions/([^/]+)/reindex$")
+_BRANCH_RE = re.compile(r"^/sessions/([^/]+)/branch$")
 _SOURCE_RE = re.compile(r"^/nodes/([^/]+)/source$")
 
 # include= → which node origins to return
@@ -107,6 +109,28 @@ def dispatch(
         if written < 0:
             return 404, {"error": f"no transcript found for session {session_id!r}"}
         return 200, {"session_id": session_id, "reindexed": True, "pairs": written}
+
+    m = _BRANCH_RE.match(path)
+    if method == "POST" and m:
+        session_id = m.group(1)
+        body = body or {}
+        turn_index = body.get("turn_index")
+        if turn_index is None:
+            return 400, {"error": "turn_index is required"}
+        summary_type = body.get("summary_type", "ai")
+        if summary_type not in ("ai", "compressed"):
+            return 400, {"error": "summary_type must be 'ai' or 'compressed'"}
+        try:
+            result = container.branch_session.execute(
+                session_id=session_id,
+                turn_index=turn_index,
+                summary_type=summary_type
+            )
+            return 200, result
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        except Exception as exc:
+            return 500, {"error": str(exc)}
 
     if method == "POST" and path == "/index":
         body = body or {}
