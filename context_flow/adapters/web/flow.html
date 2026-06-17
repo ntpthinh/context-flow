@@ -18,6 +18,9 @@ html,body{height:100vh;width:100%;overflow:hidden;background:var(--graph-bg);col
 .logo{font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px;}
 .logo-mark{width:20px;height:20px;border:1.5px solid var(--ink);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:9px;font-family:var(--mono);}
 select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);background:var(--paper2);border:1px solid var(--rule);border-radius:5px;padding:4px 8px;cursor:pointer;}
+.act{font-family:var(--ui);font-size:12px;font-weight:600;color:var(--paper);background:var(--ink);border:1px solid var(--ink);border-radius:5px;padding:4px 11px;cursor:pointer;}
+.act:hover{opacity:.85;}
+.act:disabled{opacity:.45;cursor:default;}
 #sess{max-width:340px;}
 .spacer{margin-left:auto;}
 .hint{font-family:var(--mono);font-size:11px;color:var(--ink3);}
@@ -81,6 +84,7 @@ select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);backgrou
       <option value="conversation">conversation only</option>
       <option value="all">include commands/tools</option>
     </select>
+    <button id="reindex" class="act" title="Build / rebuild this session's graph">Index</button>
     <div class="spacer"></div>
     <div class="hint" id="hint"></div>
   </div>
@@ -165,9 +169,25 @@ async function loadGraph(){
   build();fit();
   $("#empty").style.display=GRAPH.nodes.length?"none":"";
   if(!GRAPH.nodes.length)$("#empty").textContent="No graph yet for this selection.";
-  setHint();
+  setHint();updateIndexBtn();
 }
 function setHint(){const n=GRAPH.nodes.length,e=GRAPH.edges.length;$("#hint").textContent=n?n+" nodes · "+e+" edges":"";}
+function updateIndexBtn(){
+  const btn=$("#reindex");
+  if(cur==="__all__"){btn.disabled=true;btn.textContent="Index";btn.title="Pick a session to index";return;}
+  const s=SESSIONS.find(x=>x.sessionId===cur);
+  btn.disabled=false;
+  btn.textContent=(s&&s.indexed)?"Re-index":"Index";
+  btn.title=(s&&s.indexed)?"Clear and rebuild this session's graph (e.g. after a model/model-shape change)":"Build this session's graph";
+}
+async function reindex(){
+  if(cur==="__all__")return;
+  const btn=$("#reindex");btn.disabled=true;btn.textContent="Indexing…";
+  $("#empty").style.display="";$("#empty").textContent="Indexing "+cur.slice(0,8)+"… (one model call per turn — may take a moment)";
+  try{await post("/sessions/"+encodeURIComponent(cur)+"/reindex");}finally{
+    await loadSessions();$("#sess").value=cur;await loadGraph();
+  }
+}
 
 /* ---- layout ---- */
 function build(){
@@ -284,6 +304,7 @@ function closeSrc(){$("#src").classList.remove("show");}
 
 $("#sess").addEventListener("change",e=>{cur=e.target.value;loadGraph();});
 $("#include").addEventListener("change",e=>{INCLUDE=e.target.value;loadGraph();});
+$("#reindex").addEventListener("click",reindex);
 
 (async function init(){
   await loadSessions();
