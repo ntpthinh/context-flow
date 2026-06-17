@@ -136,7 +136,9 @@ class FilesystemTranscriptRepository(TranscriptRepository):
                     session_id=event.get("sessionId", ""),
                     cwd=event.get("cwd", ""),
                     question=_text(event),
-                    answer="\n\n".join(answer_parts).strip(),
+                    # only Claude's final message — skip preambles like "I'll check …"
+                    # and inter-tool narration that precede the substantive answer.
+                    answer=(answer_parts[-1].strip() if answer_parts else ""),
                     timestamp=event.get("timestamp", ""),
                     model=model,
                     parent_uuid=prev_uuid,

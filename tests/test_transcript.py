@@ -18,8 +18,9 @@ def test_first_pair_question_and_answer():
     first = REPO.parse_pairs(str(FIXTURE))[0]
     assert first.uuid == "u1"
     assert first.question == "How do I create a SQLite table in Python?"
-    assert "CREATE TABLE" in first.answer
-    assert "the table was created" in first.answer  # text after the tool_result still counts
+    # only Claude's final message is kept — the pre-tool preamble is dropped
+    assert first.answer == "Done, the table was created."
+    assert "CREATE TABLE" not in first.answer  # earlier narration excluded
     assert "internal" not in first.answer  # thinking excluded
     assert first.parent_uuid is None
     assert first.model == "claude-opus-4-8"
