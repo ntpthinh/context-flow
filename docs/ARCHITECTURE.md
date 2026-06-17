@@ -64,7 +64,7 @@ call (thread-safe for the server).
 
 `GET /health` · `GET /sessions` · `GET /sessions/<id>/graph[?include=]` ·
 `GET /graph[?include=]` · `GET /nodes/<id>/source` · `POST /sessions/<id>/index` ·
-`POST /index {all|session_id}`.
+`POST /index {all|session_id}` · `GET /model` · `POST /model {model}`.
 
 ## Origin filtering
 
@@ -78,6 +78,22 @@ endpoints are excluded (so the `next` chain can have a gap where a command turn 
 
 `CONTEXT_FLOW_HOME`, `CONTEXT_FLOW_DB`, `CONTEXT_FLOW_PROJECTS_DIR`, `CONTEXT_FLOW_MODEL`,
 `CONTEXT_FLOW_EXTRACTOR` (`claude`|`keyword`), `CONTEXT_FLOW_HOST`, `CONTEXT_FLOW_PORT`.
+
+Resolution precedence: **env var > persisted config file (`~/.context-flow/config.json`) >
+default**.
+
+## Choosing the model (Claude only, MVP)
+
+Supported set lives in `config.SUPPORTED_MODELS` (Opus 4.8/4.7/4.6, Sonnet 4.6, Haiku 4.5;
+default `claude-opus-4-8`; Fable excluded by policy). Change it via CLI `context-flow model
+<id>` or `POST /model {"model": ...}` — both validate against the supported set and persist to
+`config.json`. The HTTP server re-wires its extractor in-process (`Container.set_model`);
+per-turn hook workers and new CLI/server runs pick the value up from the file on startup.
+Plain indexing is idempotent, so changing the model only affects **new** pairs; to relabel an
+existing session, **re-index** it — `context-flow index <id> --reindex` or
+`POST /sessions/<id>/reindex` (`ReindexSession` clears the session via
+`GraphRepository.delete_session` then re-extracts with the current model).
+`ClaudeTopicExtractor` takes the model in its constructor, so no model id is hardcoded.
 
 ## Boundaries
 

@@ -12,6 +12,11 @@ Condensed record of what's been built. Newest first.
   Keyword → `decision` node label; description → `message` node label.
 - **Old-session indexing** — `cli index <id>` / `--all`, `sessions` listing with indexed status;
   `scripts/backfill.py` wraps `index --all`.
+- **Model selection (Claude only)** — choose the extraction model from a validated supported set
+  (Fable excluded) via `cli model <id>` or `POST /model`; persisted to `config.json` (precedence
+  env > file > default). Server re-wires live; hook workers pick it up per turn.
+- **Re-index** — `cli index <id> --reindex` / `POST /sessions/<id>/reindex` clears a session and
+  re-extracts it with the current model (for relabeling after a model switch).
 - **HTTP API** — stdlib server, localhost-bound. Serves the graph, full graph, session list, and
   per-node source for click-through; indexes on demand.
 - **Frontend Node/Edge alignment** — per pair: `message` + `decision` nodes, `produces` + `next`

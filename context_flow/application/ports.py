@@ -56,6 +56,10 @@ class GraphRepository(ABC):
     def save_source(self, source: ConversationSource) -> None: ...
 
     @abstractmethod
+    def delete_session(self, session_id: str) -> None:
+        """Remove all nodes, edges, and sources for a session (for re-indexing)."""
+
+    @abstractmethod
     def get_source(self, message_id: str) -> ConversationSource | None: ...
 
     @abstractmethod

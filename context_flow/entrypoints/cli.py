@@ -6,6 +6,7 @@ context-flow index --all              # index every session on disk
 context-flow graph <session_id>       # nodes + edges for a session, as JSON
 context-flow graph --all              # the full graph across sessions
 context-flow source <node_id>         # original conversation content for a node
+context-flow model [<model_id>]       # show, or set, the Claude model used for extraction
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 import sys
 
 from ..adapters import presenters
+from ..infrastructure import config
 from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
 
@@ -28,6 +30,11 @@ def main(argv: list[str] | None = None) -> int:
     p_index = sub.add_parser("index", help="index old session(s)")
     p_index.add_argument("session_id", nargs="?")
     p_index.add_argument("--all", action="store_true", help="index every session on disk")
+    p_index.add_argument(
+        "--reindex",
+        action="store_true",
+        help="clear + re-extract the session (e.g. after switching the model)",
+    )
 
     p_graph = sub.add_parser("graph", help="print a session's graph (or --all) as JSON")
     p_graph.add_argument("session_id", nargs="?")
@@ -41,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p_source = sub.add_parser("source", help="print a node's original conversation content")
     p_source.add_argument("node_id")
+
+    p_model = sub.add_parser("model", help="show or set the Claude model used for extraction")
+    p_model.add_argument("model_id", nargs="?", help="model to set (omit to show current)")
 
     args = parser.parse_args(argv)
     container = Container(from_env())
@@ -61,13 +71,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Indexed {len(results)} transcript(s); {sum(w for _, w in results)} new pair(s)")
             return 0
         if not args.session_id:
-            print("usage: context-flow index <session_id> | --all", file=sys.stderr)
+            print("usage: context-flow index <session_id> [--reindex] | --all", file=sys.stderr)
             return 2
-        written = container.index_session.execute(args.session_id)
+        if args.reindex:
+            written = container.reindex_session.execute(args.session_id)
+            verb = "re-extracted"
+        else:
+            written = container.index_session.execute(args.session_id)
+            verb = "new"
         if written < 0:
             print(f"No transcript found for session {args.session_id!r}", file=sys.stderr)
             return 1
-        print(f"Session {args.session_id}: {written} new pair(s)")
+        print(f"Session {args.session_id}: {written} {verb} pair(s)")
         return 0
 
     if args.command == "graph":
@@ -88,6 +103,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"No source for node {args.node_id!r}", file=sys.stderr)
             return 1
         print(json.dumps(presenters.source_to_dict(source), indent=2))
+        return 0
+
+    if args.command == "model":
+        if args.model_id:
+            try:
+                config.set_model(args.model_id, container.settings.data_dir)
+            except ValueError as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            print(f"Model set to {args.model_id}")
+            return 0
+        print(f"current: {container.model}")
+        print("supported:")
+        for m in config.SUPPORTED_MODELS:
+            print(f"  - {m}{'  (current)' if m == container.model else ''}")
         return 0
 
     return 2

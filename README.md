@@ -61,10 +61,13 @@ The hook is global — it captures **every** project's conversations into one DB
 ```bash
 context-flow sessions              # on-disk sessions + indexed status
 context-flow index <session_id>    # index one old session
+context-flow index <session_id> --reindex  # clear + re-extract (after a model switch)
 context-flow index --all           # index every session on disk
 context-flow graph <session_id>    # nodes + edges for a session, as JSON
 context-flow graph --all           # full graph across sessions
 context-flow source <node_id>      # original conversation content for a node
+context-flow model                 # show current + supported Claude models
+context-flow model claude-sonnet-4-6   # set the extraction model (Claude only)
 ```
 
 (`python -m context_flow.entrypoints.cli ...` works too. `scripts/backfill.py` = `index --all`.)
@@ -85,8 +88,11 @@ make serve     # or: python -m context_flow.entrypoints.http_api --port 9000
 | `GET`  | `/sessions/<id>/graph` | `{nodes, edges}` for one session |
 | `GET`  | `/graph` | `{nodes, edges}` across all sessions |
 | `GET`  | `/nodes/<node_id>/source` | original conversation content (click-through) |
-| `POST` | `/sessions/<id>/index` | index one old session |
+| `POST` | `/sessions/<id>/index` | index one old session (idempotent) |
+| `POST` | `/sessions/<id>/reindex` | clear + re-extract a session (after model switch) |
 | `POST` | `/index` body `{"all": true}` / `{"session_id": "..."}` | bulk / by-id index |
+| `GET`  | `/model` | current model + supported Claude models |
+| `POST` | `/model` body `{"model": "claude-..."}` | set the extraction model (validated) |
 
 ## Run with Docker (one command)
 

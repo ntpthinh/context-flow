@@ -38,6 +38,21 @@ curl "localhost:8765/sessions/<session_id>/graph?include=all"    # include comma
 `?include=` is `conversation` (default), `all`, or `commands` — clients choose which turns
 to return. CLI equivalent: `context-flow graph <id> --include all`.
 
+## Change the model (Claude only)
+
+```bash
+context-flow model                       # show current + supported models
+context-flow model claude-sonnet-4-6     # switch (validated, persisted to config.json)
+# or over HTTP: GET /model, POST /model {"model": "..."}
+```
+
+New conversations use the new model automatically. To relabel an **already-indexed** session:
+
+```bash
+context-flow index <session_id> --reindex          # clear + re-extract with the current model
+# or: curl -X POST localhost:8765/sessions/<session_id>/reindex
+```
+
 ## Switch to Claude topic labels (later)
 
 Keyword mode labels topics from the first line + keywords. For real Opus 4.8 labels:

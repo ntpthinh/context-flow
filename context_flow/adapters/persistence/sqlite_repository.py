@@ -146,6 +146,12 @@ class SqliteGraphRepository(GraphRepository):
                 ),
             )
 
+    def delete_session(self, session_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM nodes WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM edges WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM sources WHERE session_id = ?", (session_id,))
+
     # ── reads ────────────────────────────────────────────────────────────────
 
     def node_exists(self, node_id: str) -> bool:

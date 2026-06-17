@@ -7,10 +7,13 @@ Endpoints
 ---------
 GET  /health                          → {"status": "ok"}
 GET  /sessions                        → on-disk sessions + indexed status
+GET  /model                           → {model, supported}
+POST /model   {"model": "claude-…"}   → set the extraction model (Claude only)
 GET  /sessions/<id>/graph[?include=]  → {nodes, edges} for one session
 GET  /graph[?include=]                → {nodes, edges} across all sessions
 GET  /nodes/<node_id>/source          → original conversation content (click-through)
-POST /sessions/<id>/index             → index one old session
+POST /sessions/<id>/index             → index one old session (idempotent)
+POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
 POST /index   {"all": true} | {"session_id": …}
 
 `include` selects which turns to return: `conversation` (default — real dialogue only),
@@ -28,11 +31,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from ..adapters import presenters
+from ..infrastructure import config
 from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
 
 _GRAPH_RE = re.compile(r"^/sessions/([^/]+)/graph$")
 _INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
+_REINDEX_RE = re.compile(r"^/sessions/([^/]+)/reindex$")
 _SOURCE_RE = re.compile(r"^/nodes/([^/]+)/source$")
 
 # include= → which node origins to return
@@ -62,6 +67,18 @@ def dispatch(
         sessions = container.list_sessions.execute()
         return 200, {"sessions": [presenters.session_to_dict(s) for s in sessions]}
 
+    if method == "GET" and path == "/model":
+        return 200, {"model": container.model, "supported": list(config.SUPPORTED_MODELS)}
+
+    if method == "POST" and path == "/model":
+        model = (body or {}).get("model")
+        try:
+            config.set_model(model, container.settings.data_dir)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        container.set_model(model)
+        return 200, {"model": container.model}
+
     if method == "GET" and path == "/graph":
         nodes, edges = container.get_full_graph.execute(_origins(query))
         return 200, presenters.graph_to_dict(nodes, edges)
@@ -81,6 +98,14 @@ def dispatch(
     m = _INDEX_RE.match(path)
     if method == "POST" and m:
         return _index_one(container, m.group(1))
+
+    m = _REINDEX_RE.match(path)
+    if method == "POST" and m:
+        session_id = m.group(1)
+        written = container.reindex_session.execute(session_id)
+        if written < 0:
+            return 404, {"error": f"no transcript found for session {session_id!r}"}
+        return 200, {"session_id": session_id, "reindexed": True, "pairs": written}
 
     if method == "POST" and path == "/index":
         body = body or {}

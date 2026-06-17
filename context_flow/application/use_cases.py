@@ -68,6 +68,32 @@ class IndexSession:
         return sum(self._ingest.execute(i.location, session_id) for i in infos)
 
 
+class ReindexSession:
+    """Clear a session's graph and re-extract it (e.g. after switching the model).
+
+    Unlike `IndexSession` (idempotent — skips stored pairs), this deletes the session's
+    nodes/edges/sources first, so every pair is re-extracted with the current extractor.
+    Returns re-extracted pairs, or -1 if the session has no transcript.
+    """
+
+    def __init__(
+        self,
+        transcripts: TranscriptRepository,
+        graph: GraphRepository,
+        ingest: IngestTranscript,
+    ) -> None:
+        self._transcripts = transcripts
+        self._graph = graph
+        self._ingest = ingest
+
+    def execute(self, session_id: str) -> int:
+        infos = self._transcripts.find(session_id)
+        if not infos:
+            return -1
+        self._graph.delete_session(session_id)
+        return sum(self._ingest.execute(i.location, session_id) for i in infos)
+
+
 class IndexAll:
     """Index every transcript on disk. Returns (session_id, new_pairs) per transcript."""
 

@@ -140,9 +140,10 @@ blocked progress; they're decisions/cleanups to handle later. Roughly ordered by
       mid-conversation command turn leaves a gap (prev message no longer links to next).
       Acceptable for MVP; if the frontend wants an unbroken chain, bridge across removed
       nodes at read time (reconnect predecessor→successor).
-    - **Re-classification needs a re-index:** ingest is idempotent on uuid, so changing the
-      classifier doesn't update already-stored nodes — wipe `graph.db` and re-index (early
-      stage, disposable). If this matters later, add a `reclassify` path.
+    - **Re-classification / relabeling:** ingest is idempotent on uuid, so changing the
+      classifier or the model doesn't update already-stored nodes. **Resolved** for a single
+      session via re-index (`index <id> --reindex` / `POST /sessions/<id>/reindex`, which
+      clears the session then re-extracts). There's no bulk "reindex --all" yet — add if needed.
     - **`origin` is emitted on each node** (extra key beyond the strict frontend contract) so
       the UI can also filter/style client-side; drop it from `presenters.node_to_dict` if the
       frontend wants the exact interface.
