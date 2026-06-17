@@ -38,6 +38,13 @@ select,.toggle{font-family:var(--mono);font-size:11px;color:var(--ink2);backgrou
 .msg-agent ul,.msg-agent ol{margin:4px 0 9px;padding-left:20px;}
 .msg-agent pre.md-code{background:#15151f;color:#e6e6e6;border-radius:7px;padding:9px 12px;overflow:auto;margin:8px 0;white-space:pre;}
 .msg-agent pre.md-code code{background:none;border:none;color:#e6e6e6;padding:0;}
+table.md-table{border-collapse:collapse;margin:9px 0;font-family:var(--ui);font-size:12.5px;display:block;max-width:100%;overflow-x:auto;}
+.md-table th,.md-table td{border:1px solid var(--rule);padding:5px 9px;text-align:left;vertical-align:top;}
+.md-table th{background:var(--paper2);font-weight:600;color:var(--ink);}
+.md-table td{color:var(--ink2);}
+.md-table code{white-space:nowrap;}
+.msg-user-bubble .md-table th,.msg-user-bubble .md-table td{border-color:rgba(255,255,255,.25);color:var(--paper);}
+.msg-user-bubble .md-table th{background:rgba(255,255,255,.12);}
 .topic{font-family:var(--mono);font-size:10px;color:var(--branch);background:var(--branch-bg);border:1px solid var(--branch-rule);border-radius:4px;padding:1px 6px;}
 .acts{display:flex;gap:6px;margin-top:7px;opacity:0;transition:opacity .15s;}
 .msg-group:hover .acts{opacity:1;}
@@ -142,12 +149,27 @@ function mdI(s){const st=[];const k=h=>{st.push(h);return "@@S"+(st.length-1)+"@
   s=s.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>");
   s=s.replace(/(^|[^*\w])\*([^*\s][^*]*?)\*/g,"$1<em>$2</em>");
   s=s.replace(/@@S(\d+)@@/g,(m,i)=>st[+i]);return s;}
+const _isSep=s=>/-/.test(s)&&/^[\s|:\-]+$/.test(s);
+const _cells=s=>s.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>c.trim());
+const _align=c=>{const l=c.startsWith(":"),r=c.endsWith(":");return l&&r?"center":r?"right":l?"left":"";};
 function md(src){let t=esc(src||"");const cs=[];
   t=t.replace(/```([^\n]*)\n([\s\S]*?)```/g,(m,l,c)=>{cs.push(c.replace(/\n$/,""));return "@@CB"+(cs.length-1)+"@@";});
   const ls=t.split("\n");let h="",inL=null,p=[];
   const cl=()=>{if(inL){h+="</"+inL+">";inL=null;}};const fp=()=>{if(p.length){h+="<p>"+mdI(p.join("\n"))+"</p>";p=[];}};
-  for(const ln of ls){let m=ln.match(/^@@CB(\d+)@@$/);
+  for(let i=0;i<ls.length;i++){const ln=ls[i];let m=ln.match(/^@@CB(\d+)@@$/);
     if(m){fp();cl();h+='<pre class="md-code"><code>'+cs[+m[1]]+"</code></pre>";continue;}
+    // GFM table: header row with | , then a |---|---| separator row
+    if(ln.includes("|")&&i+1<ls.length&&ls[i+1].includes("|")&&_isSep(ls[i+1])){
+      fp();cl();
+      const al=_cells(ls[i+1]).map(_align);
+      const cell=(c,j,tag)=>"<"+tag+(al[j]?' style="text-align:'+al[j]+'"':"")+">"+mdI(c)+"</"+tag+">";
+      let head="<tr>"+_cells(ln).map((c,j)=>cell(c,j,"th")).join("")+"</tr>",body="";
+      i+=2;
+      for(;i<ls.length&&ls[i].includes("|")&&ls[i].trim()&&!_isSep(ls[i]);i++)
+        body+="<tr>"+_cells(ls[i]).map((c,j)=>cell(c,j,"td")).join("")+"</tr>";
+      i--;
+      h+='<table class="md-table"><thead>'+head+"</thead><tbody>"+body+"</tbody></table>";continue;
+    }
     if(/^\s*$/.test(ln)){fp();cl();continue;}
     if(m=ln.match(/^(#{1,3})\s+(.*)$/)){fp();cl();const L=m[1].length;h+="<h"+L+">"+mdI(m[2])+"</h"+L+">";continue;}
     if(m=ln.match(/^\s*[-*+]\s+(.*)$/)){fp();if(inL!=="ul"){cl();h+="<ul>";inL="ul";}h+="<li>"+mdI(m[1])+"</li>";continue;}
