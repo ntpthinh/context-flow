@@ -18,8 +18,9 @@ POST /sessions/<id>/index             → index one old session (idempotent)
 POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
 POST /sessions/<id>/branch            → create branch at turn {"turn_index": N, "summary_type": "ai"|"compressed"}
 GET  /sessions/<id>/adrs              → list the session's decision records (ADRs)
-POST /sessions/<id>/adrs              → record an ADR {"title", "decision",
-                                       "context", "consequences", "status", "source_message_id"}
+POST /sessions/<id>/adrs/draft        → agent-prefilled ADR from a turn {"source_message_id"}
+POST /sessions/<id>/adrs              → record an ADR {"title", "decision", "rationale",
+                                       "status", "source_message_id"}
 POST /index   {"all": true} | {"session_id": …}
 POST /api/chat {"sessionId": …, "prompt": …}  → stream `claude -p` (NDJSON), then index the
                                        session so the new turn folds into the graph
@@ -50,6 +51,7 @@ _INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
 _REINDEX_RE = re.compile(r"^/sessions/([^/]+)/reindex$")
 _BRANCH_RE = re.compile(r"^/sessions/([^/]+)/branch$")
 _ADRS_RE = re.compile(r"^/sessions/([^/]+)/adrs$")
+_ADR_DRAFT_RE = re.compile(r"^/sessions/([^/]+)/adrs/draft$")
 _SOURCE_RE = re.compile(r"^/nodes/([^/]+)/source$")
 
 # include= → which node origins to return
@@ -106,6 +108,17 @@ def dispatch(
         if pairs is None:
             return 404, {"error": f"no transcript found for session {m.group(1)!r}"}
         return 200, {"pairs": [presenters.pair_to_dict(p) for p in pairs]}
+
+    m = _ADR_DRAFT_RE.match(path)
+    if m and method == "POST":
+        smid = (body or {}).get("source_message_id")
+        if not smid:
+            return 400, {"error": "source_message_id is required"}
+        try:
+            draft = container.draft_adr.execute(smid)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        return 200, presenters.adr_draft_to_dict(draft, smid)
 
     m = _ADRS_RE.match(path)
     if m and method == "GET":
@@ -175,8 +188,7 @@ def _create_adr(container: Container, session_id: str, body: dict) -> tuple[int,
             session_id=session_id,
             title=body.get("title") or "",
             decision=body.get("decision") or "",
-            context=body.get("context") or "",
-            consequences=body.get("consequences") or "",
+            rationale=body.get("rationale") or "",
             status=body.get("status") or "accepted",
             source_message_id=body.get("source_message_id"),
         )

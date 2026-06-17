@@ -68,8 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     p_adr.add_argument("session_id", help="session to record the ADR in")
     p_adr.add_argument("--title", required=True, help="short title for the decision")
     p_adr.add_argument("--decision", required=True, help="what was decided")
-    p_adr.add_argument("--context", default="", help="where it came from / the situation")
-    p_adr.add_argument("--consequences", default="", help="why / the trade-offs accepted")
+    p_adr.add_argument("--rationale", default="", help="why / the key trade-off")
     p_adr.add_argument(
         "--status",
         choices=list(ADR_STATUSES),
@@ -176,10 +175,10 @@ def main(argv: list[str] | None = None) -> int:
             m = n.meta
             print(f"[{m.get('status', '?')}] {m.get('title', n.label)}")
             print(f"  decision: {m.get('decision', '')}")
-            if m.get("context"):
-                print(f"  context:  {m['context']}")
-            if m.get("consequences"):
-                print(f"  why:      {m['consequences']}")
+            if m.get("rationale"):
+                print(f"  why:      {m['rationale']}")
+            if m.get("sourceMessageId"):
+                print(f"  from turn: {m['sourceMessageId']}")
             print(f"  id: {n.id}")
         return 0
 
@@ -189,8 +188,7 @@ def main(argv: list[str] | None = None) -> int:
                 session_id=args.session_id,
                 title=args.title,
                 decision=args.decision,
-                context=args.context,
-                consequences=args.consequences,
+                rationale=args.rationale,
                 status=args.status,
                 source_message_id=args.source_message_id,
             )

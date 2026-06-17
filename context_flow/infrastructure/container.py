@@ -11,8 +11,8 @@ from __future__ import annotations
 from ..adapters.persistence.sqlite_repository import SqliteGraphRepository
 from ..adapters.topics.keyword import KeywordTopicExtractor
 from ..adapters.transcripts.filesystem import FilesystemTranscriptRepository
-from ..application.adr import CreateADR, ListADRs
-from ..application.ports import TopicExtractor
+from ..application.adr import CreateADR, DraftADR, ListADRs
+from ..application.ports import ADRDrafter, TopicExtractor
 from ..application.branch import BranchSession
 from ..application.use_cases import (
     GetFullGraph,
@@ -49,6 +49,7 @@ class Container:
         )
         self.create_adr = CreateADR(self.graph)
         self.list_adrs = ListADRs(self.graph)
+        self.draft_adr = DraftADR(self.graph, self._build_drafter(self._extractor_name, self.model))
 
     def set_model(self, model: str) -> None:
         """Re-wire extraction to use `model` (in-process). Persist separately via config."""
@@ -76,3 +77,18 @@ class Container:
         from ..adapters.topics.claude import ClaudeTopicExtractor
 
         return ClaudeTopicExtractor(model)
+
+    @staticmethod
+    def _build_drafter(name: str, model: str) -> ADRDrafter:
+        """Build the ADR drafting agent (same selection rule as the extractor).
+
+        ``keyword`` is the offline drafter (no API key, used by tests); everything else
+        uses the Anthropic API (``ClaudeADRDrafter``).
+        """
+        if name == "keyword":
+            from ..adapters.adr.keyword import KeywordADRDrafter
+
+            return KeywordADRDrafter()
+        from ..adapters.adr.claude import ClaudeADRDrafter
+
+        return ClaudeADRDrafter(model)

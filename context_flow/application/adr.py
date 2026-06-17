@@ -1,8 +1,9 @@
-"""ADR use cases — record and list a session's Architecture Decision Records.
+"""ADR use cases — draft, record, and list a session's decision records.
 
-`CreateADR` persists a decision finalized in a session (with provenance back to the
-turn it came from); `ListADRs` returns every ADR recorded for a session. Both depend
-only on the :class:`GraphRepository` port — ADRs are just ``adr`` nodes in the graph.
+ADRs are just ``adr`` nodes in the graph, linked to the conversation turn they came from.
+`DraftADR` uses the drafting agent to prefill a record from a turn (so the user reviews
+rather than writes); `CreateADR` persists the confirmed record; `ListADRs` returns a
+session's records. All depend only on ports.
 """
 
 from __future__ import annotations
@@ -10,9 +11,40 @@ from __future__ import annotations
 import time
 import uuid
 
-from ..domain.adr import ADR_STATUSES, build_adr
+from ..domain.adr import ADR_STATUSES, ADRDraft, build_adr
 from ..domain.entities import Node
-from .ports import GraphRepository
+from ..domain.mapping import message_id_of
+from .ports import ADRDrafter, GraphRepository
+
+
+class DraftADR:
+    """Prefill an ADR from the turn it came from, using the drafting agent.
+
+    Returns an :class:`ADRDraft` for the user to review and edit — it does not persist
+    anything. Raises ``ValueError`` if the turn has no stored conversation source (i.e.
+    the session hasn't been indexed yet).
+    """
+
+    def __init__(self, graph: GraphRepository, drafter: ADRDrafter) -> None:
+        self._graph = graph
+        self._drafter = drafter
+
+    def execute(self, source_message_id: str) -> ADRDraft:
+        if not source_message_id:
+            raise ValueError("source_message_id is required")
+        source = self._graph.get_source(message_id_of(source_message_id))
+        if source is None:
+            raise ValueError(
+                f"no conversation source for {source_message_id!r} — index the session first"
+            )
+        d = self._drafter.draft(source.question, source.answer)
+        title = (d.title or source.keyword or "Decision").strip()[:120]
+        return ADRDraft(
+            title=title,
+            decision=d.decision.strip(),
+            rationale=d.rationale.strip(),
+            status=d.status if d.status in ADR_STATUSES else "accepted",
+        )
 
 
 class CreateADR:
@@ -27,8 +59,7 @@ class CreateADR:
         title: str,
         decision: str,
         *,
-        context: str = "",
-        consequences: str = "",
+        rationale: str = "",
         status: str = "accepted",
         source_message_id: str | None = None,
     ) -> Node:
@@ -47,8 +78,7 @@ class CreateADR:
             session_id=session_id,
             title=title.strip(),
             decision=decision.strip(),
-            context=(context or "").strip(),
-            consequences=(consequences or "").strip(),
+            rationale=(rationale or "").strip(),
             status=status,
             created_at_ms=now_ms,
             source_message_id=source_message_id or None,

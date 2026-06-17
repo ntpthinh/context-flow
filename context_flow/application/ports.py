@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from ..domain.adr import ADRDraft
 from ..domain.entities import (
     ConversationSource,
     Edge,
@@ -23,6 +24,13 @@ class TopicExtractor(ABC):
 
     @abstractmethod
     def extract(self, question: str, answer: str) -> Topic: ...
+
+
+class ADRDrafter(ABC):
+    """Drafts a decision record from a conversation turn. Implementations are swappable."""
+
+    @abstractmethod
+    def draft(self, question: str, answer: str) -> ADRDraft: ...
 
 
 class TranscriptRepository(ABC):

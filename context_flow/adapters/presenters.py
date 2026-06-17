@@ -8,6 +8,7 @@ find the original conversation).
 
 from __future__ import annotations
 
+from ..domain.adr import ADRDraft
 from ..domain.entities import ConversationSource, Edge, Node, QAPair, SessionSummary
 
 
@@ -73,6 +74,17 @@ def source_to_dict(source: ConversationSource) -> dict:
         "description": source.description,
         "model": source.model,
         "createdAt": source.created_at,
+    }
+
+
+def adr_draft_to_dict(draft: ADRDraft, source_message_id: str) -> dict:
+    """A prefilled ADR for the create form (the user reviews + edits before saving)."""
+    return {
+        "title": draft.title,
+        "decision": draft.decision,
+        "rationale": draft.rationale,
+        "status": draft.status,
+        "sourceMessageId": source_message_id,
     }
 
 
