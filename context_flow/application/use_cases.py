@@ -124,6 +124,7 @@ class ListSessions:
                 mtime=t.mtime,
                 indexed=t.session_id in counts,
                 nodes=counts.get(t.session_id, 0),
+                project=t.project,
             )
             for t in self._transcripts.list_available()
         ]
@@ -166,3 +167,20 @@ class GetNodeSource:
 
     def execute(self, node_id: str):  # -> ConversationSource | None
         return self._graph.get_source(message_id_of(node_id))
+
+
+class GetSessionConversation:
+    """Parse a session's transcript into Q→A pairs, independent of indexing.
+
+    Lets the viewer show the raw conversation for a session that hasn't been
+    indexed yet (no graph nodes exist for it).
+    """
+
+    def __init__(self, transcripts: TranscriptRepository) -> None:
+        self._transcripts = transcripts
+
+    def execute(self, session_id: str):  # -> list[QAPair] | None
+        infos = self._transcripts.find(session_id)
+        if not infos:
+            return None
+        return self._transcripts.parse_pairs(infos[0].location)

@@ -62,18 +62,27 @@ class FilesystemTranscriptRepository(TranscriptRepository):
     # ── discovery ────────────────────────────────────────────────────────────
 
     def list_available(self) -> list[TranscriptInfo]:
-        infos = [
-            TranscriptInfo(p.stem, str(p), self._first_cwd(p), p.stat().st_mtime)
-            for p in self._projects_dir.glob("**/*.jsonl")
-        ]
+        infos = [self._info(p) for p in self._projects_dir.glob("**/*.jsonl")]
         infos.sort(key=lambda t: t.mtime, reverse=True)
         return infos
 
     def find(self, session_id: str) -> list[TranscriptInfo]:
         return [
-            TranscriptInfo(p.stem, str(p), self._first_cwd(p), p.stat().st_mtime)
+            self._info(p)
             for p in sorted(self._projects_dir.glob(f"**/{session_id}.jsonl"))
         ]
+
+    def _info(self, p: Path) -> TranscriptInfo:
+        return TranscriptInfo(
+            p.stem, str(p), self._first_cwd(p), p.stat().st_mtime, self._project(p)
+        )
+
+    def _project(self, p: Path) -> str:
+        """The project directory key: the path under projects_dir holding the file."""
+        try:
+            return str(p.parent.relative_to(self._projects_dir))
+        except ValueError:
+            return p.parent.name
 
     # ── parsing ──────────────────────────────────────────────────────────────
 

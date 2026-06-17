@@ -18,6 +18,7 @@ from ..application.branch import BranchSession
 from ..application.use_cases import (
     GetFullGraph,
     GetNodeSource,
+    GetSessionConversation,
     GetSessionGraph,
     IndexAll,
     IndexSession,
@@ -45,6 +46,7 @@ class Container:
         self.get_session_graph = GetSessionGraph(self.graph)
         self.get_full_graph = GetFullGraph(self.graph)
         self.get_node_source = GetNodeSource(self.graph)
+        self.get_conversation = GetSessionConversation(self.transcripts)
         self.branch_session = BranchSession(self.transcripts, self.graph, settings.projects_dir)
 
     def set_model(self, model: str) -> None:

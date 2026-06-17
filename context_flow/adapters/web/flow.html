@@ -128,7 +128,6 @@ table.md-table{border-collapse:collapse;margin:9px 0;font-family:var(--ui);font-
       <div class="legend">
         <div class="gl"><div class="gd" style="background:#C8D3F0"></div>turn · topic</div>
         <div class="gl"><div class="gd" style="background:#A78BFA"></div>schema/service/api</div>
-        <div class="gl"><div class="gd" style="background:#5FB8A6"></div>tool · click a turn</div>
       </div>
       <div class="empty" id="empty">Loading…</div>
     </div>
@@ -136,7 +135,7 @@ table.md-table{border-collapse:collapse;margin:9px 0;font-family:var(--ui);font-
 </div>
 <script>
 let SESSIONS=[],PROJ=null,cur=null,INCLUDE="conversation",GRAPH={nodes:[],edges:[]},sending=false;
-let V=[],POS={},NBYID={},cam={x:0,y:0,zoom:1},animT=0,hov=null,sel=null,expanded=null;
+let V=[],POS={},NBYID={},cam={x:0,y:0,zoom:1},animT=0,hov=null,sel=null;
 const $=s=>document.querySelector(s);
 const esc=s=>(s||"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 async function getJSON(u){const r=await fetch(u);return r.json();}
@@ -183,6 +182,11 @@ const RAD={decision:12,branch:11,tool:6};
 /* ---- sessions ---- */
 function fmtDate(mt){if(!mt)return"";return new Date(mt*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});}
 function projName(cwd){return (cwd||"").split("/").filter(Boolean).pop()||cwd||"(unknown)";}
+// projects are the dirs under ~/.claude/projects; group by that key, not the
+// in-transcript cwd (which can be empty). decodeProj is a best-effort label for
+// projects whose sessions never recorded a cwd.
+function projKey(s){return s.project||s.cwd||"(unknown)";}
+function decodeProj(key){return (key||"").replace(/^-/,"/").replace(/-/g,"/");}
 
 async function loadSessions(){
   const d=await getJSON("/sessions");SESSIONS=d.sessions||[];
@@ -190,25 +194,30 @@ async function loadSessions(){
 }
 function projectList(){
   const map=new Map();
-  for(const s of SESSIONS){const k=s.cwd||"(unknown)";const e=map.get(k)||{cwd:k,count:0,mtime:0,indexed:0};
-    e.count++;e.mtime=Math.max(e.mtime,s.mtime||0);if(s.indexed)e.indexed++;map.set(k,e);}
+  for(const s of SESSIONS){const k=projKey(s);
+    const e=map.get(k)||{key:k,cwd:"",count:0,mtime:0,indexed:0};
+    e.count++;e.mtime=Math.max(e.mtime,s.mtime||0);if(s.indexed)e.indexed++;
+    if(!e.cwd&&s.cwd)e.cwd=s.cwd;          // prefer a real cwd for the label
+    map.set(k,e);}
   return [...map.values()].sort((a,b)=>b.mtime-a.mtime);
 }
+function projLabel(p){return projName(p.cwd||decodeProj(p.key));}
 function renderProjects(){
   const projs=projectList();
-  if(cur){const s=SESSIONS.find(x=>x.sessionId===cur);if(s)PROJ=s.cwd;}      // follow the open session
-  if(!PROJ||!projs.some(p=>p.cwd===PROJ))PROJ=(projs[0]||{}).cwd||null;
-  $("#proj").innerHTML=projs.map(p=>'<option value="'+esc(p.cwd)+'">'+esc(projName(p.cwd))+" ("+p.count+")</option>").join("");
+  if(cur){const s=SESSIONS.find(x=>x.sessionId===cur);if(s)PROJ=projKey(s);}  // follow the open session
+  if(!PROJ||!projs.some(p=>p.key===PROJ))PROJ=(projs[0]||{}).key||null;
+  $("#proj").innerHTML=projs.map(p=>'<option value="'+esc(p.key)+'">'+esc(projLabel(p))+" ("+p.count+")</option>").join("");
   if(PROJ)$("#proj").value=PROJ;
   renderSessionDropdown();
 }
 function renderSessionDropdown(){
-  const list=SESSIONS.filter(s=>(s.cwd||"(unknown)")===PROJ).sort((a,b)=>(b.mtime||0)-(a.mtime||0));
-  $("#sess").innerHTML=list.map(s=>'<option value="'+s.sessionId+'">'+s.sessionId.slice(0,8)+" · "+fmtDate(s.mtime)+(s.indexed?" ("+s.nodes+")":" — new")+'</option>').join("");
+  const list=SESSIONS.filter(s=>projKey(s)===PROJ).sort((a,b)=>(b.mtime||0)-(a.mtime||0));
+  $("#sess").innerHTML=list.map(s=>'<option value="'+s.sessionId+'">'+(s.indexed?"● ":"○ ")+s.sessionId.slice(0,8)+" · "+fmtDate(s.mtime)+(s.indexed?" · "+s.nodes+" nodes":" · not indexed")+'</option>').join("");
   if(!list.some(s=>s.sessionId===cur))cur=(list[0]||{}).sessionId||null;   // keep cur in this project
   if(cur)$("#sess").value=cur;
 }
-function curCwd(){const s=SESSIONS.find(x=>x.sessionId===cur);return s?s.cwd:(PROJ||"");}
+function curCwd(){const s=SESSIONS.find(x=>x.sessionId===cur);if(s&&s.cwd)return s.cwd;
+  const p=projectList().find(p=>p.key===PROJ);return (p&&p.cwd)||decodeProj(PROJ)||"";}
 
 /* ---- load everything for a session ---- */
 async function loadAll(){
@@ -218,12 +227,12 @@ async function loadAll(){
   // no auto-index: show whatever's indexed; the Index button is the deliberate step.
   GRAPH=await getJSON("/sessions/"+encodeURIComponent(cur)+"/graph?include="+INCLUDE);
   NBYID={};(GRAPH.nodes||[]).forEach(n=>NBYID[n.id]=n);
-  expanded=null;sel=null;closePanel();
+  sel=null;closePanel();
   await renderChat();
   build();fit();
   const idx=(SESSIONS.find(x=>x.sessionId===cur)||{}).indexed;
   $("#empty").style.display=GRAPH.nodes.length?"none":"";
-  if(!GRAPH.nodes.length)$("#empty").textContent=idx?"No turns in this session.":"Not indexed yet — click Index ↑";
+  if(!GRAPH.nodes.length)$("#empty").textContent=idx?"No turns in this session.":"Not indexed — conversation shown ← · click Index to build the graph";
   $("#hint").textContent=GRAPH.nodes.length?GRAPH.nodes.length+" nodes · "+GRAPH.edges.length+" edges":"";
   updateIndexBtn();
 }
@@ -231,21 +240,35 @@ async function loadAll(){
 /* ---- chat pane: reconstruct turns from message nodes + their source ---- */
 function turnNodes(){return GRAPH.nodes.filter(n=>n.type==="message").sort((a,b)=>a.createdAt-b.createdAt);}
 function toolsOf(mid){return GRAPH.edges.filter(e=>e.from===mid&&NBYID[e.to]&&NBYID[e.to].type==="tool").map(e=>NBYID[e.to]);}
+function turnGroup({id,question,label,answer,ntools,i}){
+  const g=document.createElement("div");g.className="msg-group";if(id)g.id=id;
+  g.innerHTML=
+    '<div class="msg-user"><div class="msg-user-bubble">'+md(question||"")+'</div></div>'+
+    '<div style="margin-top:10px"><div class="msg-agent-label">Claude '+(label?'<span class="topic">'+esc(label)+'</span>':'')+(ntools?'<span class="toolnote">⚙ '+ntools+' tool'+(ntools!==1?"s":"")+'</span>':'')+'</div>'+
+    '<div class="msg-agent">'+md(answer||"")+'</div>'+
+    '<div class="acts"><button class="mact" onclick="branchAt('+i+')">⑂ Branch from here</button></div></div>';
+  return g;
+}
 async function renderChat(){
   const t=$("#thread");const turns=turnNodes();
-  if(!turns.length){t.innerHTML='<div class="greet"><b>'+(cur?"Empty session":"Context Flow")+'</b>Ask a question below to start.</div>';return;}
+  if(!turns.length){await renderRawConversation();return;}   // not indexed: show the transcript anyway
   const srcs=await Promise.all(turns.map(n=>getJSON("/nodes/"+encodeURIComponent(n.id)+"/source").catch(()=>null)));
   t.innerHTML="";
   turns.forEach((n,i)=>{
-    const s=srcs[i]||{};const ntools=toolsOf(n.id).length;
-    const g=document.createElement("div");g.className="msg-group";g.id="chat-"+n.id;
-    g.innerHTML=
-      '<div class="msg-user"><div class="msg-user-bubble">'+md(s.question||(n.meta&&n.meta.preview)||"")+'</div></div>'+
-      '<div style="margin-top:10px"><div class="msg-agent-label">Claude <span class="topic">'+esc(n.label||"")+'</span>'+(ntools?'<span class="toolnote">⚙ '+ntools+' tool'+(ntools!==1?"s":"")+'</span>':'')+'</div>'+
-      '<div class="msg-agent">'+md(s.answer||"")+'</div>'+
-      '<div class="acts"><button class="mact" onclick="branchAt('+i+')">⑂ Branch from here</button></div></div>';
-    t.appendChild(g);
+    const s=srcs[i]||{};
+    t.appendChild(turnGroup({id:"chat-"+n.id,question:s.question||(n.meta&&n.meta.preview)||"",label:n.label||"",answer:s.answer||"",ntools:toolsOf(n.id).length,i}));
   });
+  $("#chat-scroll").scrollTop=999999;
+}
+// when a session isn't indexed there are no graph nodes — read the raw transcript so
+// the conversation is still browsable (the graph just stays empty until Index).
+async function renderRawConversation(){
+  const t=$("#thread");
+  const d=cur?await getJSON("/sessions/"+encodeURIComponent(cur)+"/conversation").catch(()=>null):null;
+  const pairs=(d&&d.pairs)||[];
+  if(!pairs.length){t.innerHTML='<div class="greet"><b>'+(cur?"Empty session":"Context Flow")+'</b>Ask a question below to start.</div>';return;}
+  t.innerHTML="";
+  pairs.forEach((p,i)=>t.appendChild(turnGroup({question:p.question,label:"",answer:p.answer,ntools:(p.tools||[]).length,i})));
   $("#chat-scroll").scrollTop=999999;
 }
 
@@ -315,8 +338,6 @@ function build(){
     if(n.type==="decision"&&e){POS[n.id]={x:POS[e.from].x+95,y:POS[e.from].y};}
     else{POS[n.id]={x:-220-(kb%2)*70,y:kb*52-10};kb++;}
     V.push({id:n.id,x:POS[n.id].x,y:POS[n.id].y,t:n.type,n});});
-  if(expanded&&POS[expanded]){const base=POS[expanded];const tl=toolsOf(expanded);
-    tl.forEach((n,i)=>{const x=base.x+90,y=base.y+(i-(tl.length-1)/2)*30;POS[n.id]={x,y};V.push({id:n.id,x,y,t:"tool",n});});}
 }
 function fit(){const W=GW(),H=GH();if(!W||!H||!V.length)return;const xs=V.map(v=>v.x),ys=V.map(v=>v.y);
   const a=Math.min(...xs)-60,b=Math.max(...xs)+60,c=Math.min(...ys)-60,d=Math.max(...ys)+60,cw=b-a,ch=d-c;if(!cw||!ch)return;
@@ -344,11 +365,11 @@ function draw(){const W=GW(),H=GH();if(!W||!H)return;animT++;
   requestAnimationFrame(draw);
 }
 function rr2(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();}
-function neighbors(id){const o=[];GRAPH.edges.forEach(e=>{if(e.from===id)o.push({id:e.to,t:e.type,d:"out"});if(e.to===id)o.push({id:e.from,t:e.type,d:"in"});});return o;}
+function neighbors(id){const o=[];const skip=i=>!NBYID[i]||NBYID[i].type==="tool";  // don't surface tool use
+  GRAPH.edges.forEach(e=>{if(e.from===id&&!skip(e.to))o.push({id:e.to,t:e.type,d:"out"});if(e.to===id&&!skip(e.from))o.push({id:e.from,t:e.type,d:"in"});});return o;}
 function showPanel(v){
   sel=v.id;
-  if(v.t==="message"){expanded=v.id;build();jumpChat(v.id);}
-  else if(v.t!=="tool"){expanded=null;build();}
+  if(v.t==="message")jumpChat(v.id);
   const col=COL[v.t]||"#fff",n=v.n;
   $("#pdot").style.cssText="background:"+col+";box-shadow:0 0 6px "+col;
   $("#plabel").textContent=n.label||n.id;
@@ -361,7 +382,7 @@ function showPanel(v){
   $("#pact").innerHTML=v.t==="message"?'<button class="pbtn" onclick="jumpChat(\''+v.id+'\')">↗ Show in conversation</button>':"";
   $("#panel").classList.add("show");
 }
-function closePanel(){sel=null;if(expanded){expanded=null;build();}$("#panel").classList.remove("show");}
+function closePanel(){sel=null;$("#panel").classList.remove("show");}
 function panTo(id){const v=V.find(x=>x.id===id);if(v){cam.x=-v.x;cam.y=-v.y;showPanel(v);}else if(NBYID[id])showPanel({id,t:NBYID[id].type,n:NBYID[id]});}
 function jumpChat(mid){const el=document.getElementById("chat-"+mid);if(!el)return;el.scrollIntoView({behavior:"smooth",block:"center"});el.classList.add("jump");setTimeout(()=>el.classList.remove("jump"),1000);}
 

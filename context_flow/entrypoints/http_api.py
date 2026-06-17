@@ -11,6 +11,7 @@ GET  /sessions                        → on-disk sessions + indexed status
 GET  /model                           → {model, supported}
 POST /model   {"model": "claude-…"}   → set the extraction model (Claude only)
 GET  /sessions/<id>/graph[?include=]  → {nodes, edges} for one session
+GET  /sessions/<id>/conversation      → {pairs} parsed from the transcript (works un-indexed)
 GET  /graph[?include=]                → {nodes, edges} across all sessions
 GET  /nodes/<node_id>/source          → original conversation content (click-through)
 POST /sessions/<id>/index             → index one old session (idempotent)
@@ -41,6 +42,7 @@ from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
 
 _GRAPH_RE = re.compile(r"^/sessions/([^/]+)/graph$")
+_CONVO_RE = re.compile(r"^/sessions/([^/]+)/conversation$")
 _INDEX_RE = re.compile(r"^/sessions/([^/]+)/index$")
 _REINDEX_RE = re.compile(r"^/sessions/([^/]+)/reindex$")
 _BRANCH_RE = re.compile(r"^/sessions/([^/]+)/branch$")
@@ -93,6 +95,13 @@ def dispatch(
     if method == "GET" and m:
         nodes, edges = container.get_session_graph.execute(m.group(1), _origins(query))
         return 200, presenters.graph_to_dict(nodes, edges)
+
+    m = _CONVO_RE.match(path)
+    if method == "GET" and m:
+        pairs = container.get_conversation.execute(m.group(1))
+        if pairs is None:
+            return 404, {"error": f"no transcript found for session {m.group(1)!r}"}
+        return 200, {"pairs": [presenters.pair_to_dict(p) for p in pairs]}
 
     m = _SOURCE_RE.match(path)
     if method == "GET" and m:
@@ -190,6 +199,8 @@ def _make_handler(container: Container) -> type[BaseHTTPRequestHandler]:
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            # served fresh from disk each request; don't let the browser cache a stale UI
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
             self.end_headers()
             self.wfile.write(data)
 

@@ -51,6 +51,22 @@ def test_sessions_endpoint(container):
     assert any(s["sessionId"] == "sess-1" for s in payload["sessions"])
 
 
+def test_conversation_available_before_indexing(container):
+    # the transcript is browsable even though no graph nodes exist yet
+    _, graph = http_api.dispatch(container, "GET", "/sessions/sess-1/graph")
+    assert graph["nodes"] == []
+
+    status, payload = http_api.dispatch(container, "GET", "/sessions/sess-1/conversation")
+    assert status == 200
+    assert len(payload["pairs"]) == 2
+    assert "SQLite" in payload["pairs"][0]["question"]
+    assert any(t["name"] == "Write" for t in payload["pairs"][0]["tools"])
+
+
+def test_conversation_missing_session_404(container):
+    assert http_api.dispatch(container, "GET", "/sessions/nope/conversation")[0] == 404
+
+
 def test_index_missing_session_404(container):
     assert http_api.dispatch(container, "POST", "/sessions/nope/index")[0] == 404
 

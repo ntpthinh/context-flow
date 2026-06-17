@@ -8,7 +8,7 @@ find the original conversation).
 
 from __future__ import annotations
 
-from ..domain.entities import ConversationSource, Edge, Node, SessionSummary
+from ..domain.entities import ConversationSource, Edge, Node, QAPair, SessionSummary
 
 
 def node_to_dict(node: Node) -> dict:
@@ -50,6 +50,17 @@ def graph_to_dict(nodes: list[Node], edges: list[Edge]) -> dict:
     }
 
 
+def pair_to_dict(pair: QAPair) -> dict:
+    """Raw conversation turn (used to show an un-indexed session's transcript)."""
+    return {
+        "uuid": pair.uuid,
+        "question": pair.question,
+        "answer": pair.answer,
+        "model": pair.model,
+        "tools": [{"name": t.name, "input": t.input_summary} for t in pair.tool_calls],
+    }
+
+
 def source_to_dict(source: ConversationSource) -> dict:
     return {
         "messageId": source.message_id,
@@ -69,6 +80,7 @@ def session_to_dict(summary: SessionSummary) -> dict:
     return {
         "sessionId": summary.session_id,
         "cwd": summary.cwd,
+        "project": summary.project,
         "mtime": summary.mtime,
         "indexed": summary.indexed,
         "nodes": summary.nodes,

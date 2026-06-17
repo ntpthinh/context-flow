@@ -149,12 +149,18 @@ class ConversationSource:
 
 @dataclass(frozen=True)
 class TranscriptInfo:
-    """A transcript discovered on disk (location is an opaque locator)."""
+    """A transcript discovered on disk (location is an opaque locator).
+
+    ``project`` is the on-disk project directory the transcript lives in (the
+    stable grouping key); ``cwd`` is the working directory read from inside the
+    transcript and may be empty when the transcript never recorded one.
+    """
 
     session_id: str
     location: str
     cwd: str
     mtime: float
+    project: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,3 +172,4 @@ class SessionSummary:
     mtime: float
     indexed: bool
     nodes: int
+    project: str = ""
