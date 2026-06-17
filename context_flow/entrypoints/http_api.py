@@ -17,6 +17,8 @@ POST /sessions/<id>/index             → index one old session (idempotent)
 POST /sessions/<id>/reindex           → clear + re-extract a session (e.g. after model switch)
 POST /sessions/<id>/branch            → create branch at turn index {"turn_index": N, "summary_type": "ai"}
 POST /index   {"all": true} | {"session_id": …}
+POST /api/chat {"sessionId": …, "prompt": …}  → stream `claude -p` (NDJSON), then index the
+                                       session so the new turn folds into the graph
 
 `include` selects which turns to return: `conversation` (default — real dialogue only),
 `all` (everything), or `commands` (only slash-command/system turns).
@@ -33,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from ..adapters import presenters, web
+from ..adapters.chat import claude_cli as chat_cli
 from ..infrastructure import config
 from ..infrastructure.config import from_env
 from ..infrastructure.container import Container
@@ -199,7 +202,55 @@ def _make_handler(container: Container) -> type[BaseHTTPRequestHandler]:
             self._respond("GET")
 
         def do_POST(self) -> None:
+            if urlparse(self.path).path == "/api/chat":
+                self._chat()
+                return
             self._respond("POST")
+
+        def _chat(self) -> None:
+            # Stream `claude -p` for the chat pane, then fold the new turn into the graph.
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            except json.JSONDecodeError:
+                self._write(400, {"error": "invalid JSON body"})
+                return
+            prompt = (body.get("prompt") or "").strip()
+            session_id = body.get("sessionId") or None
+            if not prompt:
+                self._write(400, {"error": "empty prompt"})
+                return
+            if session_id and not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
+                self._write(400, {"error": "bad session id"})
+                return
+
+            infos = container.transcripts.find(session_id) if session_id else []
+            cwd = infos[0].cwd if infos else (body.get("cwd") or "")
+            cmd, sid = chat_cli.build_command(session_id, prompt, bool(infos))
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+            def emit(obj: dict) -> None:
+                self.wfile.write((json.dumps(obj) + "\n").encode("utf-8"))
+                self.wfile.flush()
+
+            try:
+                emit({"type": "_meta", "sessionId": sid})
+                for line in chat_cli.stream(cmd, cwd):
+                    self.wfile.write((line + "\n").encode("utf-8"))
+                    self.wfile.flush()
+                # fold the new turn(s) into the graph (idempotent; names via extraction)
+                try:
+                    container.index_session.execute(sid)
+                except Exception as exc:  # pragma: no cover - best-effort
+                    emit({"type": "error", "message": f"index after chat failed: {exc}"})
+                emit({"type": "_done", "sessionId": sid})
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # client navigated away
 
         def log_message(self, fmt: str, *args) -> None:
             sys.stderr.write(f"{self.address_string()} - {fmt % args}\n")
