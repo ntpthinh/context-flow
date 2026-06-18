@@ -2,11 +2,16 @@
 
 This is the only place concrete adapters are constructed. The extraction wiring can be
 rebuilt at runtime (`set_model`) so the model can change without restarting the process.
-If the Claude extractor can't initialise (missing API key/SDK), we fall back to the
-keyword extractor so capture degrades instead of failing.
+
+LLM-backed steps (topic extraction, ADR drafting) prefer the Anthropic API, but when it
+isn't available (no `ANTHROPIC_API_KEY` or the SDK can't import) they fall back to the
+local `claude` CLI instead of failing — so capture works without an API key. `keyword`
+is the explicit offline path (no LLM at all); `claude-cli` forces the CLI.
 """
 
 from __future__ import annotations
+
+import os
 
 from ..adapters.persistence.sqlite_repository import SqliteGraphRepository
 from ..adapters.topics.keyword import KeywordTopicExtractor
@@ -64,31 +69,46 @@ class Container:
         self.reindex_session = ReindexSession(self.transcripts, self.graph, self.ingest)
 
     @staticmethod
+    def _anthropic_available() -> bool:
+        """True only if the Anthropic API can be used (key set + SDK importable)."""
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            return False
+        try:
+            import anthropic  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    @staticmethod
     def _build_extractor(name: str, model: str) -> TopicExtractor:
         """Build the configured extractor.
 
-        ``keyword`` is the explicit offline extractor (no API key, used by tests).
-        Everything else uses the Anthropic API (``ClaudeTopicExtractor``), which
-        requires ``ANTHROPIC_API_KEY``. The Claude CLI is never used for extraction,
-        and there is no silent keyword fallback — a missing key fails loudly.
+        ``keyword`` is the explicit offline extractor (no LLM, used by tests). Otherwise
+        we use the Anthropic API (``ClaudeTopicExtractor``) when it's available, and fall
+        back to the local ``claude`` CLI (``ClaudeCliTopicExtractor``) when it isn't —
+        ``claude-cli`` forces the CLI path regardless.
         """
         if name == "keyword":
             return KeywordTopicExtractor()
+        if name == "claude-cli" or not Container._anthropic_available():
+            from ..adapters.topics.claude_cli import ClaudeCliTopicExtractor
+
+            return ClaudeCliTopicExtractor(model)
         from ..adapters.topics.claude import ClaudeTopicExtractor
 
         return ClaudeTopicExtractor(model)
 
     @staticmethod
     def _build_drafter(name: str, model: str) -> ADRDrafter:
-        """Build the ADR drafting agent (same selection rule as the extractor).
-
-        ``keyword`` is the offline drafter (no API key, used by tests); everything else
-        uses the Anthropic API (``ClaudeADRDrafter``).
-        """
+        """Build the ADR drafting agent (same selection rule as the extractor)."""
         if name == "keyword":
             from ..adapters.adr.keyword import KeywordADRDrafter
 
             return KeywordADRDrafter()
+        if name == "claude-cli" or not Container._anthropic_available():
+            from ..adapters.adr.claude_cli import ClaudeCliADRDrafter
+
+            return ClaudeCliADRDrafter(model)
         from ..adapters.adr.claude import ClaudeADRDrafter
 
         return ClaudeADRDrafter(model)

@@ -30,12 +30,14 @@ NodeType = Literal[
     "branch",
     "adr",  # conversation structure
     "tool",  # a tool call made while answering (hangs off its message node)
+    "subagent",  # a sub-agent spawned via the Agent/Task tool (hangs off its message)
 ]
 NodeState = Literal["seed", "fetching", "linked", "gap", "understood", "blocked"]
 EdgeType = Literal[
     "next",
     "references",
     "produces",
+    "delegates",  # a subagent node → the messages the sub-agent exchanged
     "branch_fork",
     "branch_return",
     "depends_on",
@@ -63,10 +65,23 @@ class Topic:
 
 @dataclass(frozen=True)
 class ToolCall:
-    """A tool invocation made while answering a pair (e.g. Bash, Read, Write)."""
+    """A tool invocation made while answering a pair (e.g. Bash, Read, Write).
+
+    When the tool is a sub-agent spawn (``Agent``/``Task``), ``agent_id`` links to the
+    sub-agent's own transcript (``subagents/agent-<agent_id>.jsonl``) and
+    ``subagent_type``/``description`` describe what it was asked to do.
+    """
 
     name: str
     input_summary: str = ""
+    agent_id: str = ""  # set for Agent/Task spawns: the sub-agent transcript id
+    subagent_type: str = ""  # e.g. "general-purpose"
+    description: str = ""  # the task description handed to the sub-agent
+
+    @property
+    def is_subagent(self) -> bool:
+        """True when this call spawned a sub-agent (the Agent/Task tool)."""
+        return self.name in ("Agent", "Task")
 
 
 @dataclass(frozen=True)

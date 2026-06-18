@@ -33,6 +33,18 @@ def _seed_node_id(session_id: str, label: str) -> str:
     return f"{session_id}:kb:{digest}"
 
 
+def subagent_node_id(session_id: str, agent_id: str) -> str:
+    """Deterministic id for a sub-agent node (keyed by its transcript id)."""
+    return f"{session_id}:agent:{agent_id}"
+
+
+def _subagent_label(call) -> str:  # call: ToolCall
+    parts = [call.subagent_type or "agent"]
+    if call.description:
+        parts.append(call.description)
+    return " · ".join(parts)[:PREVIEW_LEN]
+
+
 def message_id_of(node_id: str) -> str:
     """Resolve a node id back to its originating message id (for source lookup).
 
@@ -52,7 +64,14 @@ def build_graph(
     updated_at_ms: int,
     transcript_path: str,
     fallback_session_id: str = "",
+    subagent_id: str = "",
 ) -> tuple[list[Node], list[Edge], ConversationSource]:
+    """Map one Q→A pair into graph elements.
+
+    When ``subagent_id`` is set, the turn is one a sub-agent exchanged: the message node
+    is tagged with ``meta.subagentId`` so the viewer nests it under that sub-agent rather
+    than placing it on the main conversation timeline.
+    """
     session_id = pair.session_id or fallback_session_id
     created = iso_to_ms(pair.timestamp)
     origin = classify_origin(pair.question)
@@ -61,20 +80,23 @@ def build_graph(
 
     # one node per turn; label = the short topic (a few words from question + answer).
     label = topic.keyword or (topic.description or pair.question)[:PREVIEW_LEN] or "message"
+    meta = {
+        "type": "message",
+        "messageId": mid,
+        "role": "user",
+        "topic": topic.keyword,
+        "description": topic.description,
+        "preview": pair.question[:PREVIEW_LEN],
+    }
+    if subagent_id:
+        meta["subagentId"] = subagent_id
     message_node = Node(
         id=mid,
         type="message",
         label=label,
         state="seed",
         refs=[ref],
-        meta={
-            "type": "message",
-            "messageId": mid,
-            "role": "user",
-            "topic": topic.keyword,
-            "description": topic.description,
-            "preview": pair.question[:PREVIEW_LEN],
-        },
+        meta=meta,
         session_id=session_id,
         created_at=created,
         updated_at=updated_at_ms,
@@ -96,7 +118,42 @@ def build_graph(
         )
 
     # tool calls → hidden `tool` nodes hung off the message (deterministic per pair).
+    # Sub-agent spawns (Agent/Task) become a richer `subagent` node instead, keyed by
+    # the sub-agent's transcript id so the nested conversation can attach to it.
     for i, call in enumerate(pair.tool_calls):
+        if call.is_subagent and call.agent_id:
+            sid = subagent_node_id(session_id, call.agent_id)
+            nodes.append(
+                Node(
+                    id=sid,
+                    type="subagent",
+                    label=_subagent_label(call),
+                    state="linked",
+                    refs=[ref],
+                    meta={
+                        "type": "subagent",
+                        "agentId": call.agent_id,
+                        "subagentType": call.subagent_type,
+                        "description": call.description,
+                        "input": call.input_summary,
+                    },
+                    session_id=session_id,
+                    created_at=created,
+                    updated_at=updated_at_ms,
+                    origin=origin,
+                )
+            )
+            edges.append(
+                Edge(
+                    id=f"{mid}->{sid}:produces",
+                    from_id=mid,
+                    to_id=sid,
+                    type="produces",
+                    session_id=session_id,
+                    created_at=created,
+                )
+            )
+            continue
         tid = f"{mid}:tool:{i}"
         nodes.append(
             Node(

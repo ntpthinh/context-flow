@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 import time
 
-from ..domain.entities import Edge, Node, SessionSummary, Topic
-from ..domain.mapping import build_graph, message_id_of
+from ..domain.entities import Edge, Node, QAPair, SessionSummary, Topic
+from ..domain.mapping import build_graph, message_id_of, subagent_node_id
 from .ports import GraphRepository, TopicExtractor, TranscriptRepository
 
 log = logging.getLogger("context_flow")
@@ -32,26 +32,66 @@ class IngestTranscript:
         for pair in pairs:
             if not pair.uuid or self._graph.node_exists(pair.uuid):
                 continue
-            try:
-                topic = self._extractor.extract(pair.question, pair.answer)
-            except Exception as exc:
-                log.warning("topic extraction failed for %s: %s", pair.uuid, exc)
-                topic = Topic(keyword="unclassified", description="")
-
-            nodes, edges, source = build_graph(
-                pair,
-                topic,
-                updated_at_ms=now_ms,
-                transcript_path=location,
-                fallback_session_id=fallback_session_id,
-            )
-            self._graph.save_source(source)
-            for node in nodes:
-                self._graph.add_node(node)
-            for edge in edges:
-                self._graph.add_edge(edge)
+            self._ingest_pair(pair, now_ms, location, fallback_session_id)
             written += 1
+            # nest each spawned sub-agent's own conversation under its subagent node.
+            for call in pair.tool_calls:
+                if call.is_subagent and call.agent_id:
+                    self._ingest_subagent(
+                        pair, call.agent_id, now_ms, location, fallback_session_id
+                    )
         return written
+
+    def _topic(self, pair: QAPair) -> Topic:
+        try:
+            return self._extractor.extract(pair.question, pair.answer)
+        except Exception as exc:
+            log.warning("topic extraction failed for %s: %s", pair.uuid, exc)
+            return Topic(keyword="unclassified", description="")
+
+    def _ingest_pair(
+        self, pair: QAPair, now_ms: int, location: str, fallback: str, subagent_id: str = ""
+    ) -> None:
+        nodes, edges, source = build_graph(
+            pair,
+            self._topic(pair),
+            updated_at_ms=now_ms,
+            transcript_path=location,
+            fallback_session_id=fallback,
+            subagent_id=subagent_id,
+        )
+        self._graph.save_source(source)
+        for node in nodes:
+            self._graph.add_node(node)
+        for edge in edges:
+            self._graph.add_edge(edge)
+
+    def _ingest_subagent(
+        self, parent: QAPair, agent_id: str, now_ms: int, location: str, fallback: str
+    ) -> None:
+        """Index the turns a sub-agent exchanged, hung off its subagent node."""
+        inner = self._transcripts.parse_subagent(location, agent_id)
+        if not inner:
+            return
+        session_id = parent.session_id or fallback
+        sid_node = subagent_node_id(session_id, agent_id)
+        for k, ip in enumerate(inner):
+            if not ip.uuid:
+                continue
+            if not self._graph.node_exists(ip.uuid):
+                self._ingest_pair(ip, now_ms, location, fallback, subagent_id=sid_node)
+            # link the sub-agent node to the first turn it exchanged (idempotent).
+            if k == 0:
+                self._graph.add_edge(
+                    Edge(
+                        id=f"{sid_node}->{ip.uuid}:delegates",
+                        from_id=sid_node,
+                        to_id=ip.uuid,
+                        type="delegates",
+                        session_id=session_id,
+                        created_at=now_ms,
+                    )
+                )
 
 
 class IndexSession:

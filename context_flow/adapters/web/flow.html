@@ -242,8 +242,8 @@ function md(src){let t=esc(src||"");const cs=[];
     cl();p.push(ln.trim());}
   fp();cl();return h;}
 
-const COL={message:"#C8D3F0",decision:"#2DD4A0",branch:"#6B8AFF",schema:"#A78BFA",service:"#4B9FFF",api:"#4B9FFF",owner:"#4B9FFF",assumption:"#AEAEC4",risk:"#F25C5C",todo:"#F0A500",adr:"#2DD4A0",tool:"#5FB8A6"};
-const RAD={decision:12,branch:11,tool:6,adr:11};
+const COL={message:"#C8D3F0",decision:"#2DD4A0",branch:"#6B8AFF",schema:"#A78BFA",service:"#4B9FFF",api:"#4B9FFF",owner:"#4B9FFF",assumption:"#AEAEC4",risk:"#F25C5C",todo:"#F0A500",adr:"#2DD4A0",tool:"#5FB8A6",subagent:"#E0A458"};
+const RAD={decision:12,branch:11,tool:6,adr:11,subagent:10};
 
 /* ---- sessions ---- */
 function fmtDate(mt){if(!mt)return"";return new Date(mt*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});}
@@ -305,7 +305,9 @@ async function loadAll(){
 }
 
 /* ---- chat pane: reconstruct turns from message nodes + their source ---- */
-function turnNodes(){return GRAPH.nodes.filter(n=>n.type==="message").sort((a,b)=>a.createdAt-b.createdAt);}
+// top-level turns only — sub-agent turns (meta.subagentId) nest under their subagent node.
+function isNested(n){return n.type==="message"&&n.meta&&n.meta.subagentId;}
+function turnNodes(){return GRAPH.nodes.filter(n=>n.type==="message"&&!isNested(n)).sort((a,b)=>a.createdAt-b.createdAt);}
 function toolsOf(mid){return GRAPH.edges.filter(e=>e.from===mid&&NBYID[e.to]&&NBYID[e.to].type==="tool").map(e=>NBYID[e.to]);}
 function turnGroup({id,question,label,answer,ntools,i,mid}){
   const g=document.createElement("div");g.className="msg-group";if(id)g.id=id;
@@ -461,8 +463,23 @@ function toW(x,y){return{x:(x-GW()/2)/cam.zoom-cam.x,y:(y-GH()/2)/cam.zoom-cam.y
 function build(){
   V=[];POS={};const STEP=64;const turns=turnNodes();
   turns.forEach((n,i)=>{POS[n.id]={x:0,y:i*STEP};V.push({id:n.id,x:0,y:i*STEP,t:"message",n});});
+  // sub-agents fan out to the right of the message that spawned them.
+  const fan={};
+  GRAPH.nodes.filter(n=>n.type==="subagent").forEach(n=>{
+    const pe=GRAPH.edges.find(e=>e.to===n.id&&e.type==="produces"&&POS[e.from]);
+    const base=pe?POS[pe.from]:{x:0,y:0},key=pe?pe.from:"_";
+    const k=(fan[key]=(fan[key]||0)+1)-1;
+    POS[n.id]={x:base.x+170,y:base.y+k*44};
+    V.push({id:n.id,x:POS[n.id].x,y:POS[n.id].y,t:"subagent",n});});
+  // the messages a sub-agent exchanged sit further right, under their subagent node.
+  GRAPH.nodes.filter(isNested).forEach(n=>{
+    const sid=n.meta.subagentId,base=POS[sid]||{x:170,y:0};
+    const order=GRAPH.edges.filter(e=>e.from===sid&&e.type==="delegates").map(e=>e.to);
+    const k=Math.max(0,order.indexOf(n.id));
+    POS[n.id]={x:base.x+165,y:base.y+k*44};
+    V.push({id:n.id,x:POS[n.id].x,y:POS[n.id].y,t:"message",n});});
   let kb=0;
-  GRAPH.nodes.forEach(n=>{if(n.type==="message"||n.type==="tool")return;
+  GRAPH.nodes.forEach(n=>{if(n.type==="message"||n.type==="tool"||n.type==="subagent")return;
     const e=GRAPH.edges.find(e=>e.to===n.id&&POS[e.from]);
     if((n.type==="decision"||n.type==="adr")&&e){POS[n.id]={x:POS[e.from].x+95,y:POS[e.from].y};}
     else{POS[n.id]={x:-220-(kb%2)*70,y:kb*52-10};kb++;}
@@ -502,8 +519,8 @@ function showPanel(v){
   const col=COL[v.t]||"#fff",n=v.n;
   $("#pdot").style.cssText="background:"+col+";box-shadow:0 0 6px "+col;
   $("#plabel").textContent=n.label||n.id;
-  $("#prole").textContent=v.t==="message"?"turn · "+(n.sessionId||"").slice(0,8):(v.t==="tool"?"tool call":v.t==="adr"?"decision record · "+((n.meta&&n.meta.status)||""):v.t+" · "+(n.state||""));
-  let desc=v.t==="message"?(n.meta&&(n.meta.description||n.meta.preview))||n.label:(v.t==="tool"?(n.meta&&n.meta.input)||"Tool call.":v.t==="adr"?adrDesc(n):"KB entity ("+v.t+", "+n.state+").");
+  $("#prole").textContent=v.t==="message"?"turn · "+(n.sessionId||"").slice(0,8):(v.t==="tool"?"tool call":v.t==="subagent"?"sub-agent · "+((n.meta&&n.meta.subagentType)||""):v.t==="adr"?"decision record · "+((n.meta&&n.meta.status)||""):v.t+" · "+(n.state||""));
+  let desc=v.t==="message"?(n.meta&&(n.meta.description||n.meta.preview))||n.label:(v.t==="tool"?(n.meta&&n.meta.input)||"Tool call.":v.t==="subagent"?(n.meta&&(n.meta.description||n.meta.input))||"Sub-agent run.":v.t==="adr"?adrDesc(n):"KB entity ("+v.t+", "+n.state+").");
   $("#pdesc").textContent=desc;
   const nb=neighbors(v.id),pc=$("#pconn");
   pc.innerHTML=nb.length?'<div class="plbl">Connections ('+nb.length+')</div>'+nb.map(x=>{const tn=NBYID[x.id];if(!tn)return"";const tc=COL[tn.type]||"#fff";

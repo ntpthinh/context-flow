@@ -20,6 +20,13 @@ Enrichments emitted alongside the pair (all idempotent, ids derived deterministi
 
 - **`tool`** nodes — one per tool call made while answering (`Bash`, `Read`, …), hung off the
   message via a `produces` edge. The viewer keeps them hidden until you click the message node.
+- **`subagent`** nodes — one per sub-agent spawned via the `Agent`/`Task` tool, hung off the
+  message via `produces` (instead of a generic `tool` node). The sub-agent's own conversation —
+  stored separately in `<session>/subagents/agent-<id>.jsonl` — is parsed and nested under it:
+  each sub-agent turn becomes a `message` node (tagged `meta.subagentId`, with its own `tool`
+  nodes) linked from the `subagent` via a `delegates` edge. So the graph shows *which* agent used
+  *which* sub-agent and the messages that sub-agent exchanged. (Sub-agent transcripts are never
+  listed as standalone sessions.)
 - seed **KB** nodes (**`schema`** / **`service`** / **`api`**) — recognised from backticked
   tokens in the turn, linked by a `references` edge and left in `state="seed"` for a later
   grounding pass.

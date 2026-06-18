@@ -45,6 +45,10 @@ class TranscriptRepository(ABC):
     @abstractmethod
     def parse_pairs(self, location: str) -> list[QAPair]: ...
 
+    @abstractmethod
+    def parse_subagent(self, parent_location: str, agent_id: str) -> list[QAPair]:
+        """Parse the turns a sub-agent exchanged, from its sidechain transcript."""
+
 
 class GraphRepository(ABC):
     """Stores and serves the node/edge graph plus per-node source provenance."""

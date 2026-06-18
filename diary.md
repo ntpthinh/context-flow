@@ -5,11 +5,13 @@ blocked progress; they're decisions/cleanups to handle later. Roughly ordered by
 
 ## Open questions (need a product/design decision)
 
-1. **Subagent sidechain transcripts.** `~/.claude/projects` contains `agent-*.jsonl`
-   files (and events with `isSidechain: true`) from subagents. Right now `index --list`
-   shows them as sessions and they'd be ingested as nodes. Decision: filter them out
-   (skip `isSidechain` events in `transcript.parse_pairs`, and/or skip `agent-*` files in
-   `discovery.find_transcripts`), or keep them?
+1. ~~**Subagent sidechain transcripts.**~~ **RESOLVED** — instead of filtering them out, we
+   surface sub-agents as first-class graph elements. The `Agent`/`Task` tool call becomes a
+   `subagent` node, and its sidechain transcript (`<session>/subagents/agent-<id>.jsonl`,
+   linked via the `agentId:` in the tool result) is parsed and nested under it via `delegates`
+   edges. Sub-agent files are excluded from session discovery (`_is_subagent_path`) so they no
+   longer appear as standalone sessions. See `parse_subagent`, `subagent_node_id`, and
+   `IngestTranscript._ingest_subagent`.
 
 2. **Skill-launch / injected user messages.** When a skill is invoked, Claude Code writes
    a `user`-role text message (e.g. the `claude-api` skill's "Base directory…" message).
